@@ -19,6 +19,7 @@ sb-backlog reopen 7                  # status open, drop closed:, Resolution bec
 sb-backlog set 7 priority=P1 owner=sam                  # frontmatter fields (`key=` removes one), index
 sb-backlog hold 7 --reason "needs the SMTP password"    # agents skip it until `set 7 hold=` clears it
 sb-backlog run-checks                # run the repo's checks listed in issues/.backlog.toml
+sb-backlog models                    # the models issues/.backlog.toml picks for subagents (null: inherit)
 sb-backlog scope-check 7             # fail if uncommitted changes (or --range A..B) leave 7's Scope
 sb-backlog install-hook              # copy the scripts to scripts/, run check from .githooks/pre-commit
 sb-backlog init --refresh-readme     # rewrite issues/README.md's conventions text, keep the index

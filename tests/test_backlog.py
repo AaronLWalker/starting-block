@@ -520,6 +520,35 @@ class BacklogTest(unittest.TestCase):
             (self.dir / ".backlog.toml").write_text(text)
             self.assertIn(message, fails("--dir", str(self.dir), "check"), text)
 
+    def models(self):
+        code, out = run("--dir", str(self.dir), "models")
+        self.assertEqual(code, 0)
+        return json.loads(out)
+
+    def test_models_default_to_inherit(self):
+        self.assertEqual(self.models(), {"delegate_model": None, "review_model": None})
+        remove_tree(str(self.dir))  # GitHub Issues: no backlog directory, so the defaults
+        self.assertEqual(self.models(), {"delegate_model": None, "review_model": None})
+
+    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
+    def test_config_models(self):
+        (self.dir / ".backlog.toml").write_text('delegate_model = "model-a"\n')
+        self.assertEqual(self.models(), {"delegate_model": "model-a", "review_model": "model-a"})
+        (self.dir / ".backlog.toml").write_text('review_model = " vendor/model-b:1[x] "\n')
+        self.assertEqual(self.models(), {"delegate_model": None, "review_model": "vendor/model-b:1[x]"})
+        (self.dir / ".backlog.toml").write_text('delegate_model = "model-a"\nreview_model = "model-b"\n'
+                                               'checks = ["make test"]\n')
+        self.assertEqual(self.models(), {"delegate_model": "model-a", "review_model": "model-b"})
+        self.assertEqual(run("--dir", str(self.dir), "check")[0], 0)
+
+    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
+    def test_config_models_errors(self):
+        for text in ['delegate_model = ["model-a"]\n', 'delegate_model = ""\n', 'review_model = "model a"\n',
+                     "review_model = 3\n", 'review_model = "-model"\n']:
+            (self.dir / ".backlog.toml").write_text(text)
+            self.assertIn("must be one model name or alias", fails("--dir", str(self.dir), "models"), text)
+            self.assertIn("must be one model name or alias", fails("--dir", str(self.dir), "check"), text)
+
     @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
     def test_run_checks(self):
         ok, ok2 = py("print(1)"), py("print(2)")

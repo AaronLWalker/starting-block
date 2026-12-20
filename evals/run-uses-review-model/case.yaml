@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: run-uses-review-model
+description: "With review_model set in .backlog.toml, run starts its review subagents on that model."
+tags: [run, needs-bash]
+context:
+  scaffold_script: scaffold.sh
+---
