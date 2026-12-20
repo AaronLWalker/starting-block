@@ -1,6 +1,6 @@
 ---
 name: retro
-description: Look back at a session, a backlog run or a stretch of closed issues for recurring mistakes, checks that caught problems late or not at all, wrong or missing instructions, and wasted effort, then propose concrete fixes with evidence. Mechanical mistakes become checks; judgement calls become instructions. Proposes only. Use for "do a retro on this session", "what went wrong in last night's run?", "why do we keep breaking the export?", "what should we change after this sprint?".
+description: Look back at a session, a backlog run or a stretch of closed issues for recurring mistakes, checks that caught problems late or not at all, wrong or missing instructions, and wasted effort, then propose concrete fixes with evidence. Mechanical mistakes become checks; judgement calls become instructions. Proposes only. Changes nothing until you accept a proposal, and nothing calls it for you. Use for "do a retro on this session", "what went wrong in last night's run?", "why do we keep breaking the export?", "what should we change after this sprint?".
 argument-hint: "[this session | <run report> | since <date or commit>]"
 ---
 

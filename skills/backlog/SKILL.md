@@ -1,6 +1,6 @@
 ---
 name: backlog
-description: Keep the project's issue backlog, as Markdown files in the repo (issues/NNN-slug.md) or in GitHub Issues. Use to set one up, file or log a new issue, update or reopen one, list what's open, or fix a malformed backlog. Triggers include "log this as an issue", "add this to the backlog", "write up an issue for this", "what's open in the backlog?", "set up an issue tracker in the repo".
+description: Keep the project's issue backlog, as Markdown files in the repo (issues/NNN-slug.md) or in GitHub Issues. Sets one up, files a new issue, updates or reopens one, lists what's open, and repairs a malformed backlog. Writes issue files (or GitHub issues) and leaves file changes uncommitted; it doesn't triage issues or change code. Triggers include "log this as an issue", "add this to the backlog", "write up an issue for this", "what's open in the backlog?", "set up an issue tracker in the repo". To choose what to work on next use plan; to check one issue use refine.
 argument-hint: "[init | new <title> | list | check]"
 ---
 

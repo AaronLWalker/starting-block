@@ -1,6 +1,6 @@
 ---
 name: plan
-description: Triage the whole issue backlog (in-repo files or GitHub Issues) and say what to work on next. Finds issues that are already fixed, waiting on an observation, needing investigation, too big, stale, duplicated, blocked or waiting on a person, and returns a short ordered list of what's ready. Use for "what should I work on next?", "triage the backlog", "groom the issues", "which issues are ready?".
+description: Triage the whole issue backlog (in-repo files or GitHub Issues) and say what to work on next. Checks every open issue for being already fixed, waiting on an observation, needing investigation, too big, stale, duplicated, blocked or waiting on a person, and returns a short ordered list of what's ready. Fixes a stale index; closes, splits and reprioritizes only if you agree; may split a large backlog across subagents. Use for "what should I work on next?", "triage the backlog", "groom the issues", "which issues are ready?". For a plain list of open issues use backlog; for one issue use refine.
 argument-hint: "[area or priority to focus on]"
 ---
 
@@ -26,7 +26,7 @@ An open issue isn't proof that work remains: read each issue and look for eviden
 | Done | Already fixed; you found the commit or the evidence | propose closing |
 | Awaiting observation | The fix shipped; only a passive check is left (`## Observe`) | when `observe_due`, do the check read-only and propose closing; else leave it |
 | Needs investigation | The cause isn't known (`## Investigate`, or the Problem is a guess) | refine, to investigate |
-| Ready | Facts hold, Done when is observable, nothing blocks it, it fits one session with its review, and you can do every step from this session | execute |
+| Ready | Ready as workflow.md's "Ready" defines it, including the checks the `ready` flag can't make | execute |
 | Too big | More than one session's work, or several independent outcomes | refine, to split |
 | Needs refinement | No Done when, vague, or stale facts | refine |
 | Blocked | An issue in `depends` is open | do the blocker first |

@@ -26,6 +26,10 @@ launcher; the plugin finds `python3`, `python` or `py` itself. Update with
 `claude plugin update starting-block@starting-block`; remove with
 `claude plugin uninstall starting-block@starting-block`.
 
+The plugin also puts two commands on Claude's shell PATH: `sb-backlog`, the script the skills use to read
+and update the backlog (list, close, hold, check), and `sb-secret-scan`. You can run them yourself too:
+see [Using the scripts without Claude](#using-the-scripts-without-claude).
+
 ## First 10 minutes
 
 Using GitHub Issues already? Skip step 1: Claude reads and writes your GitHub issues (it needs the `gh`
@@ -36,29 +40,46 @@ CLI logged in, or GitHub tools in Claude Code), and closes them through `Fixes #
 2. **Log something.** *"Log an issue: the signup form accepts an empty email."* Claude checks the code,
    then writes `issues/001-signup-form-accepts-empty-email.md` with the problem, a proposed fix and a
    **Done when** (the checks that prove it's fixed).
-3. **Make it ready** (only if it's vague): *"Refine issue 1."* Claude checks each claim against the code and
-   tightens the fix and the Done when.
+3. **Make it ready** (only if it's vague): *"Refine issue 1."* Claude checks each claim against the code,
+   tightens the fix and the Done when, and adds a **Scope**: the paths the fix may touch. An issue without
+   a Scope can still be worked; there's just nothing to hold the change to.
 4. **Do it.** *"Work on issue 1."* Claude reproduces the bug, makes the fix, runs the Done when checks and
    your tests, and commits. Two fresh subagents review the commit against the issue (one for what it asked,
-   one for your repo's rules); once both pass, Claude closes the issue citing the commit.
+   one for your repo's rules); once both pass, Claude closes the issue citing the commit. Say *"skip
+   review"* to do without the subagents. See [What execute and run may change](#what-execute-and-run-may-change).
 5. **Next.** *"What should I work on next?"* Claude triages the backlog and names the issues that are
    ready.
 
 Claude asks before running commands that change things outside the repo, and never pushes unless you ask.
-Only *execute* commits on its own; the other skills leave their changes for you to review. A label, a plan
-or a passing review is never permission on its own: that comes from what you ask for.
+Only *execute* (and *run*, which uses it) commits on its own; the other skills leave their changes for you
+to review. A label, a plan or a passing review is never permission on its own: that comes from what you ask
+for.
 
 ## Skills
 
-| Skill | Use it to | Say |
-|---|---|---|
-| `/starting-block:backlog` | Start the backlog; log, update and list issues | "log this as an issue", "what's open?" |
-| `/starting-block:plan` | Triage everything: done, stale, blocked, waiting on you, what's next | "what should I work on next?" |
-| `/starting-block:refine` | Make one issue ready: check its facts, fix plan, Done when | "refine issue 14" |
-| `/starting-block:execute` | Take a ready issue to done: fix, verify, commit, review, close | "work on issue 12" |
-| `/starting-block:review` | Review a change against its issue, read-only: requirements and repo rules | "review my last commit against issue 12" |
-| `/starting-block:run` | Work through every ready issue, one after another, unattended if you like | "work through the backlog" |
-| `/starting-block:retro` | Look back at a session or run and propose checks and instructions that stop repeats | "do a retro on last night's run" |
+Which skill when: each works on a different scope, and of these only *execute* and *run* change code.
+
+| Skill | Works on | What it changes | Subagents | Say |
+|---|---|---|---|---|
+| `/starting-block:backlog` | the backlog's files: set up, log, update, list | issue files, uncommitted (GitHub: the issue, at once) | none | "log this as an issue", "what's open?" |
+| `/starting-block:plan` | every open issue: done, stale, blocked, waiting on you, what's next | a stale index; anything else only if you agree | only for a large backlog | "what should I work on next?" |
+| `/starting-block:refine` | one issue: its facts, fix, Scope, Done when, size | that issue and any it's split into, uncommitted | none | "refine issue 14" |
+| `/starting-block:execute` | one ready issue, to done: fix, verify, commit, review, close | code, a commit, the issue; see below | two reviewers | "work on issue 12" |
+| `/starting-block:review` | one change against its issue (execute and run call it for you) | nothing: read-only | one per pass, if not given `--pass` | "review my last commit against issue 12" |
+| `/starting-block:run` | every ready issue in turn; starts only when you type it | as execute, for each issue | about three per issue | `/starting-block:run --max 3` |
+| `/starting-block:retro` | a past session or run: proposes checks and instructions that stop repeats | nothing until you accept a proposal | none | "do a retro on last night's run" |
+
+### What execute and run may change
+
+- Code, tests and docs inside the issue's Scope, then a commit (never `git add -A`, never `--no-verify`).
+- The issue: closed with the fixing commit, or put on hold with the reason if it can't be finished.
+- A new issue for a problem found on the way, rather than fixing it out of scope.
+- A fact for the next person (a gotcha, a verify command) in `CLAUDE.md` or `AGENTS.md`.
+- With `--pr` (run) or when you ask for a PR: a pushed branch and a pull request. Never a merge, and never
+  a push to your default branch.
+
+Each issue costs a session for the work and one per review pass; under `run` that's about three subagent
+sessions per issue, six if review blocks and it tries once more.
 
 **Also included**, for keeping a repo safe to share:
 
@@ -98,22 +119,33 @@ Concrete steps.
 - **Done when**: observable checks that prove the issue is fixed.
 - **Needs \<someone\>**: a checklist of steps only a person can do (credentials, admin rights, a decision).
   Claude stops there until every box is ticked.
-- **Scope**: the paths a fix may change, and what it mustn't do. `sb-backlog scope-check` fails on a change
-  outside the paths, and execute stops rather than widen it.
+- **Scope**: the paths a fix may change, and what it mustn't do; refine writes it. `sb-backlog scope-check`
+  fails on a change outside the paths, and execute stops rather than widen it. Without a Scope, execute
+  goes ahead with nothing to check against.
 - **Investigate**: the cause isn't known yet; the section lists the questions. Refine answers them first.
 - **Observe**: the fix shipped and only a passive check is left (`after YYYY-MM-DD`). Plan does the check
   when it's due.
-- **Ready**: has a Done when, nothing blocking it, nothing waiting on a person, and isn't waiting to be
-  investigated or observed.
+- **Ready**: nothing stands in the issue's way (a Done when, no open blocker, nothing waiting on a person,
+  no hold, reachable). The exact rule: [workflow.md, "Ready"](skills/backlog/references/workflow.md#ready).
+- **Hold** (`hold:` in the file, or an `on-hold` label): an agent stopped on the issue for a reason that
+  will still be true next time; it isn't picked again until someone clears it.
+  [workflow.md, "Holds"](skills/backlog/references/workflow.md#holds).
+- **runs-on** (`runs-on: host`): the work has to happen somewhere other than the repo (a server, a device),
+  so sessions that can't reach it skip the issue.
+- **Subagent**: a fresh Claude session with its own context, started by a skill for one job (executing an
+  issue, or one review pass) so its judgement isn't shaped by the conversation that started it.
+- **Candidate**: a commit that's been verified but not yet reviewed; the issue closes only once review
+  passes it.
 
 Full spec: [issue-format.md](skills/backlog/references/issue-format.md).
 How the skills commit, close issues and handle teams and pull requests: [workflow.md](skills/backlog/references/workflow.md).
 
 ## Running the backlog unattended
 
-`/starting-block:run` works the ready issues in order. Each issue gets a fresh subagent running `execute`,
-then two more running `review` on its commit; only a change both pass is closed. A change review blocks
-gets one more attempt, then the issue goes on hold with the findings.
+`/starting-block:run` works the ready issues in order. It starts only when you type the command, never
+from something said in conversation. Each issue gets a fresh subagent running `execute`, then two more
+running `review` on its commit; only a change both pass is closed. A change review blocks gets one more
+attempt, then the issue goes on hold with the findings.
 The run stops after `--max N` issues attempted (default 5), when nothing ready is left, after two failures
 in a row, or at once if your checks are already failing or its own setup breaks (a denied tool, a refused
 push). It never does a person's steps, never pushes to your default branch, and never merges.
@@ -136,11 +168,10 @@ with `runs-on: host` and runs skip it from the start.
   `.github/workflows/`. It runs weekdays in PR mode with a cost cap and a pinned plugin version; the comments
   at its top cover the secrets. A runner can't reach your servers, so it suits repos whose work is in the
   repo; for an ops repo, it will only pick the repo-only issues.
-- **GitHub Issues on a public repo:** anyone can open an issue, and its text becomes Claude's instructions.
-  The run only works issues carrying a label you apply (`--label agent-ok`); only people with triage
-  rights can add labels. An issue's author can still edit it after you label it, so the run also skips
-  labelled issues opened by anyone but the repo's owner, members and collaborators: to have one worked,
-  open your own issue with the text you approved.
+- **GitHub Issues on a public repo:** anyone can open an issue, and its text becomes Claude's instructions,
+  so the run only works issues carrying a label you apply (`--label agent-ok`), and skips labelled issues
+  opened by anyone outside the repo's owner, members and collaborators. Details:
+  [workflow.md, "Trust"](skills/backlog/references/workflow.md#trust).
 
 ## Teams, pull requests and monorepos
 

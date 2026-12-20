@@ -1,6 +1,6 @@
 ---
 name: execute
-description: Work one issue from the backlog (in-repo files or GitHub Issues) through to done. Confirms it's ready, makes the smallest change that meets its "Done when" within its Scope, verifies, commits, has the change reviewed independently, and closes the issue citing the commit or PR. Use for "work on issue 12", "fix the next backlog issue", "do the top P1 from issues/", "pick something off the backlog and do it".
+description: Work one issue from the backlog (in-repo files or GitHub Issues) through to done. Confirms it's ready, makes the smallest change that meets its "Done when" within its Scope, verifies, commits, has two fresh review subagents check the change, and closes the issue citing the commit or PR. May also open follow-up issues and add a fact to CLAUDE.md or AGENTS.md; pushes or opens a PR only when asked; "skip review" skips the subagents. One issue per request; working through the whole backlog is /starting-block:run, which the user starts. Use for "work on issue 12", "fix the next backlog issue", "do the top P1 from issues/", "pick something off the backlog and do it".
 argument-hint: "<issue number | next>"
 ---
 
@@ -17,7 +17,7 @@ need the person, and say which one and why.
 
 ## 2. Check it's ready
 
-Stop (see "When you stop") without starting, if:
+Stop (see "When you stop") without starting if it isn't ready (workflow.md, "Ready"), that is, if:
 - it has no **Done when** you can run (suggest the `refine` skill);
 - it has an `## Investigate` section: the cause isn't known yet, so it needs `refine`, not a fix;
 - an issue in `depends:` is still open;
@@ -56,14 +56,15 @@ investigating") and close with what you saw, or report that it isn't due yet. Do
    the repo has a `.githooks/` hook that this clone hasn't enabled (`sb-backlog check` warns), run what it
    runs yourself before committing. Never bypass a hook with `--no-verify`. If a check fails and the fix is
    outside the issue, stop with the output.
-2. `sb-backlog scope-check NNN` (GitHub: `--body <file>`) must pass; exit 3 means there's no Scope.
+2. `sb-backlog scope-check NNN` (GitHub: `--body <file>`) must pass; exit 3 means there's no Scope, so
+   carry on.
 3. Commit the fix in the repo's style: the subject says what changed, the body says why and names the
    issue. Don't close the issue yet: this commit is the **candidate**.
 
 ## 5. Review
 
 The change is reviewed by a session that didn't write it, before the issue closes or anything is pushed.
-Skip this only if the user said to.
+Skip this only if the user said to (e.g. "skip review").
 
 - **Under `run`** (it told you "review: by run"): end here with `RESULT: candidate`, the candidate's hash
   and the start. `run` reviews it and closes the issue.
