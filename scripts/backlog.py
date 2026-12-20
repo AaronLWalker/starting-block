@@ -13,6 +13,7 @@
   index                rewrite the README's index table from the issue files
   check                fail if any issue file or the index is malformed or out of step
   run-checks           run the `checks` commands from .backlog.toml at the git root; exit 1 if any fail
+                       (a check still running after `check_timeout` seconds is stopped and fails)
   scope-check N        fail if a change touches paths outside issue N's `## Scope` (--range A..B, else the
                        uncommitted changes; --body FILE checks against a Markdown body instead, e.g. GitHub's)
   install-hook         copy this script into the repo's scripts/ and run `check` from
@@ -55,6 +56,7 @@ An optional `.backlog.toml` in the backlog directory changes the vocabulary
   done_sections = ["Done when", "Acceptance"]    # heading prefixes that count as Done when
   reachable = ["host"]                           # runs-on places this checkout can work in (default [])
   checks = ["python3 -m unittest"]               # shell commands for run-checks, run from the git root
+  check_timeout = 600                            # seconds each check may run (default 600; 0 = no limit)
 
 `check` also warns when the repo has .githooks/ but this clone doesn't use it (unless $CI is set),
 and when the repo's scripts/backlog.py or scripts/secret_scan.py differs from this copy.
@@ -69,6 +71,7 @@ import fnmatch
 import json
 import os
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -85,6 +88,7 @@ STATUSES = ("open", "closed")
 PRIORITIES = ("P1", "P2", "P3")
 DONE_SECTIONS = ("Done when", "Close when", "Acceptance")
 CONFIG_FILE = ".backlog.toml"
+CHECK_TIMEOUT = 600  # seconds one run-checks command may take before it's stopped and counted as FAIL
 REQUIRED = ("status", "priority", "opened")
 FILE_RE = re.compile(r"^(\d{3,})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -354,7 +358,7 @@ def parse_frontmatter(text):
 def load_config(directory):
     """Read `.backlog.toml` from the backlog directory, with the defaults for anything it leaves out."""
     config = {"statuses": STATUSES, "priorities": PRIORITIES, "done_sections": DONE_SECTIONS,
-              "reachable": (), "checks": ()}
+              "reachable": (), "checks": (), "check_timeout": CHECK_TIMEOUT}
     path = Path(directory) / CONFIG_FILE
     if path.is_file():
         if tomllib is None:
@@ -368,6 +372,11 @@ def load_config(directory):
         for key, value in data.items():
             if key not in config:
                 sys.exit("{}: unknown key `{}` (expected {})".format(path, key, ", ".join(sorted(config))))
+            if key == "check_timeout":
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 1e9:
+                    sys.exit("{}: `check_timeout` must be a number of seconds (0 for no limit)".format(path))
+                config[key] = value
+                continue
             may_be_empty = key in ("reachable", "checks")
             if not isinstance(value, list) or not (value or may_be_empty) \
                     or not all(isinstance(v, str) and v.strip() for v in value):
@@ -938,26 +947,65 @@ def cmd_check(args):
 def cmd_run_checks(args):
     d = backlog_dir(args.dir)
     require_dir(d)
-    checks = load_config(d)["checks"]
+    config = load_config(d)
+    checks = config["checks"]
     if not checks:
         print("No checks configured: add `checks = [\"<command>\", ...]` to {}".format(d / CONFIG_FILE),
               file=sys.stderr)
         return 3
+    timeout = config["check_timeout"] or None
     top = git(["rev-parse", "--show-toplevel"], d)
     root = Path(top) if top else Path.cwd()
     failed = 0
     for command in checks:
-        result = subprocess.run(command, shell=True, cwd=str(root), stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
-        if result.returncode == 0:
+        returncode, output = run_check(command, root, timeout)
+        if returncode == 0:
             print("PASS {}".format(command))
         else:
             failed += 1
-            print("FAIL {} (exit {})".format(command, result.returncode))
-            for line in (result.stdout or "").splitlines()[-20:]:
+            print("FAIL {} ({})".format(command, "exit {}".format(returncode) if returncode is not None
+                                        else "timed out after {:g}s".format(timeout)))
+            for line in (output or "").splitlines()[-20:]:
                 print("    " + line)
         sys.stdout.flush()
     return 1 if failed else 0
+
+
+def run_check(command, cwd, timeout):
+    """Run one shell command, its output merged. Return (exit code, output); the code is None if it was
+    still running after `timeout` seconds, in which case it and everything it started are killed: killing
+    only the shell would leave e.g. a hung test runner holding the output pipe open."""
+    if os.name == "nt":
+        group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    else:
+        group = {"start_new_session": True}
+    proc = subprocess.Popen(command, shell=True, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, encoding="utf-8", errors="replace", **group)
+    try:
+        output = proc.communicate(timeout=timeout)[0]
+        return proc.returncode, output
+    except subprocess.TimeoutExpired:
+        pass
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        output = proc.communicate(timeout=10)[0]
+    except subprocess.TimeoutExpired as e:  # something escaped the group and still holds the pipe
+        output = e.output or ""
+        if isinstance(output, bytes):
+            output = output.decode("utf-8", "replace")
+        proc.stdout.close()
+    return None, output
 
 
 def changed_paths(root, rng):

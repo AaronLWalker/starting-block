@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -539,6 +540,31 @@ class BacklogTest(unittest.TestCase):
         (self.dir / ".backlog.toml").write_text("checks = []\n")
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(run("--dir", str(self.dir), "run-checks")[0], 3)
+
+    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
+    def test_run_checks_stops_a_hung_check_at_the_timeout(self):
+        # The hung check starts a grandchild that holds the output pipe: killing only the shell would hang.
+        hung = py("import subprocess, sys; print('started', flush=True); "
+                  "subprocess.call([sys.executable, '-c', 'import time; time.sleep(60)'])")
+        ok = py("print(1)")
+        (self.dir / ".backlog.toml").write_text(toml_list("checks", [hung, ok]) + "check_timeout = 1\n")
+        start = time.monotonic()
+        code, out = run("--dir", str(self.dir), "run-checks")
+        self.assertLess(time.monotonic() - start, 20)
+        self.assertEqual(code, 1)
+        self.assertEqual(out.splitlines(), ["FAIL {} (timed out after 1s)".format(hung), "    started", "PASS " + ok])
+
+    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
+    def test_check_timeout_config(self):
+        self.assertEqual(backlog.load_config(self.dir)["check_timeout"], 600)
+        (self.dir / ".backlog.toml").write_text("check_timeout = 0\n")
+        self.assertEqual(backlog.load_config(self.dir)["check_timeout"], 0)
+        (self.dir / ".backlog.toml").write_text("check_timeout = 2.5\n")
+        self.assertEqual(backlog.load_config(self.dir)["check_timeout"], 2.5)
+        for text in ('check_timeout = "600"\n', "check_timeout = -1\n", "check_timeout = true\n",
+                     "check_timeout = [600]\n"):
+            (self.dir / ".backlog.toml").write_text(text)
+            self.assertIn("`check_timeout` must be a number of seconds", fails("--dir", str(self.dir), "check"), text)
 
     @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
     def test_run_checks_replaces_undecodable_output(self):
