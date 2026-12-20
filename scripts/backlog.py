@@ -47,8 +47,9 @@ unticked Needs, no hold, no Observe or Investigate section, and every runs-on pl
 "repo", the config's `reachable`, or a `list --reachable NAME` (for a session running somewhere
 else, e.g. the host).
 
-An optional `.backlog.toml` in the backlog directory changes the vocabulary
-(read with tomllib, so it needs Python 3.11+):
+An optional `.backlog.toml` in the backlog directory changes the vocabulary (read with tomllib; on
+Python 3.9 and 3.10, which lack it, a small reader takes just this shape: `key = ["...", ...]` lists and
+`#` comments):
 
   statuses = ["open", "in-progress", "closed"]   # must include "open" and "closed"
   priorities = ["P0", "P1", "P2", "P3"]          # highest first
@@ -351,6 +352,108 @@ def parse_frontmatter(text):
     return meta, "", "frontmatter is never closed with ---"
 
 
+TOML_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
+TOML_ESCAPES = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", '"': '"', "\\": "\\"}
+
+
+def parse_toml_lists(text):
+    """Read the TOML that `.backlog.toml` uses without tomllib (Python 3.9, 3.10): top-level
+    `key = ["...", '...']` lists of strings, over several lines if need be, and `#` comments.
+    Raises ValueError, naming the line, on anything else (tables, numbers, bare strings)."""
+    data, n = {}, len(text)
+    pos = [0]
+
+    def fail(what):
+        raise ValueError("line {}: {}".format(text.count("\n", 0, pos[0]) + 1, what))
+
+    def peek(k=1):
+        return text[pos[0]:pos[0] + k]
+
+    def skip(newlines):
+        while pos[0] < n:
+            c = text[pos[0]]
+            if c in " \t" or (newlines and c in "\r\n"):
+                pos[0] += 1
+            elif c == "#":
+                while pos[0] < n and text[pos[0]] != "\n":
+                    pos[0] += 1
+            else:
+                break
+
+    def string():
+        quote = text[pos[0]]
+        if peek(3) == quote * 3:
+            fail("multi-line strings aren't supported here")
+        pos[0] += 1
+        out = []
+        while True:
+            if pos[0] >= n or text[pos[0]] in "\r\n":
+                fail("a string isn't closed on its line")
+            c = text[pos[0]]
+            pos[0] += 1
+            if c == quote:
+                return "".join(out)
+            if c != "\\" or quote == "'":
+                out.append(c)
+                continue
+            e = peek()
+            pos[0] += 1
+            if e in TOML_ESCAPES:
+                out.append(TOML_ESCAPES[e])
+            elif e in ("u", "U"):
+                width = 4 if e == "u" else 8
+                digits = peek(width)
+                try:
+                    if len(digits) != width or not all(d in "0123456789abcdefABCDEF" for d in digits):
+                        raise ValueError
+                    out.append(chr(int(digits, 16)))
+                except ValueError:
+                    fail("bad `\\{}` escape in a string".format(e))
+                pos[0] += width
+            else:
+                fail("unknown escape `\\{}` in a string".format(e))
+
+    while True:
+        skip(True)
+        if pos[0] >= n:
+            return data
+        m = TOML_KEY_RE.match(text, pos[0])
+        if not m:
+            fail("expected `key = [...]`, found `{}`".format(text[pos[0]:].splitlines()[0].strip()))
+        key = m.group()
+        pos[0] = m.end()
+        skip(False)
+        if peek() != "=":
+            fail("expected `=` after `{}`".format(key))
+        pos[0] += 1
+        skip(False)
+        if peek() != "[":
+            fail("`{}` must be a list of quoted strings: `{} = [\"...\"]`".format(key, key))
+        pos[0] += 1
+        values = []
+        while True:
+            skip(True)
+            if pos[0] >= n:
+                fail("`{}`'s list is never closed with `]`".format(key))
+            if peek() == "]":
+                break
+            if peek() not in ('"', "'"):
+                fail("`{}` must hold only quoted strings".format(key))
+            values.append(string())
+            skip(True)
+            if peek() == ",":
+                pos[0] += 1
+            elif peek() != "]":
+                fail("expected `,` or `]` in `{}`".format(key))
+        pos[0] += 1
+        if key in data:
+            fail("`{}` is set twice".format(key))
+        data[key] = values
+        skip(False)
+        if pos[0] < n and text[pos[0]] not in "\r\n":
+            fail("expected the end of the line after `{}`'s list".format(key))
+
+
 def load_config(directory):
     """Read `.backlog.toml` from the backlog directory, with the defaults for anything it leaves out."""
     config = {"statuses": STATUSES, "priorities": PRIORITIES, "done_sections": DONE_SECTIONS,
@@ -358,13 +461,18 @@ def load_config(directory):
     path = Path(directory) / CONFIG_FILE
     if path.is_file():
         if tomllib is None:
-            sys.exit("{} needs Python 3.11 or later (for tomllib); this is Python {}.{}. "
-                     "Use a newer Python or remove the file.".format(path, *sys.version_info[:2]))
-        try:
-            with open(str(path), "rb") as f:
-                data = tomllib.load(f)
-        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
-            sys.exit("{}: {}".format(path, e))
+            try:
+                data = parse_toml_lists(path.read_bytes().decode("utf-8-sig"))
+            except (ValueError, UnicodeDecodeError) as e:
+                sys.exit("{}: {} (Python {}.{} has no tomllib, so only `key = [\"...\", ...]` lists of strings "
+                         "and `#` comments are read; Python 3.11+ reads any TOML)".format(
+                             path, e, *sys.version_info[:2]))
+        else:
+            try:
+                with open(str(path), "rb") as f:
+                    data = tomllib.load(f)
+            except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+                sys.exit("{}: {}".format(path, e))
         for key, value in data.items():
             if key not in config:
                 sys.exit("{}: unknown key `{}` (expected {})".format(path, key, ", ".join(sorted(config))))
