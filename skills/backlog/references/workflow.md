@@ -62,9 +62,12 @@ offline, and suggest adding them to `checks`.
 
 `runs-on: host` (any name) marks an issue whose steps must happen somewhere other than the repo: a
 production host, a device, a live service. `sb-backlog list --json` reports such an issue as `unreachable`
-and not `ready` unless that place is in `.backlog.toml`'s `reachable` list or passed with `--reachable`.
-Pass `--reachable <name>` only when this session really is on that machine. `refine` sets `runs-on` when it
-finds such steps; in GitHub Issues it's a `runs-on:<name>` label.
+and not `ready` unless this machine can reach that place. That's a decision a person makes on that machine,
+never in a commit: `BACKLOG_REACHABLE=host` in its environment, or `reachable = ["host"]` in an untracked
+`issues/.backlog.local.toml` (`sb-backlog init` gitignores it). Pass `--reachable <name>` only when this
+session really is on that machine. Don't set `reachable` in the committed `.backlog.toml`: it would make the
+issue ready on every clone and CI runner, so `check` warns about it, and fails when `$CI` is set. `refine`
+sets `runs-on` when it finds such steps; in GitHub Issues it's a `runs-on:<name>` label.
 
 ## Scope
 

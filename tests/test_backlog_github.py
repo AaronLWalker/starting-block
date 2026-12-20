@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import backlog_github as gh  # noqa: E402
@@ -147,9 +148,17 @@ class CommandTest(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 self.assertEqual(gh.main(["from-json", path] + list(flags)), 0)
             return out.getvalue()
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("BACKLOG_REACHABLE", None)
         try:
             ready = {i["number"]: i["ready"] for i in json.loads(call("--json"))}
             self.assertEqual(ready, {"#1": False, "#2": False, "#3": False})
+            os.environ["BACKLOG_REACHABLE"] = "host"
+            ready = {i["number"]: i["ready"] for i in json.loads(call("--json", "--reachable", "gpu"))}
+            self.assertEqual(ready, {"#1": True, "#2": False, "#3": True})
+            del os.environ["BACKLOG_REACHABLE"]
             for flags in (["--reachable", "host,gpu"], ["--reachable", "host", "--reachable", "gpu"]):
                 ready = {i["number"]: i["ready"] for i in json.loads(call("--json", *flags))}
                 self.assertEqual(ready, {"#1": True, "#2": False, "#3": True}, flags)

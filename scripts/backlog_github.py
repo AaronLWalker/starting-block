@@ -9,7 +9,8 @@ people with triage rights can label one, so an unattended run should work only l
 doesn't fix the text it approved, though: the issue's author can edit the body after it's applied. So
 with --label, an issue whose author isn't the repo's owner, a member or a collaborator (GitHub's
 author_association) is reported `untrusted` and isn't `ready`; a maintainer opens their own copy instead.
---reachable NAME (repeatable, or comma-separated) adds a place this call can work in, besides "repo".
+--reachable NAME (repeatable, or comma-separated) adds a place this call can work in, besides "repo" and
+$BACKLOG_REACHABLE (this machine's places, comma-separated).
 
 `list` reads the issues through the gh CLI's REST calls (`gh api`; installed and logged in). Without gh,
 fetch the issues another way (e.g. the GitHub MCP tools), save them as a JSON list, and pass the file to
@@ -41,6 +42,7 @@ Standard library only.
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import subprocess
 import sys
@@ -123,9 +125,9 @@ def author_of(it):
 
 
 def reachable_places(values):
-    """"repo" plus each --reachable value (comma-separated lists too)."""
+    """"repo", $BACKLOG_REACHABLE and each --reachable value (comma-separated lists too)."""
     places = ["repo"]
-    for value in values or []:
+    for value in [os.environ.get("BACKLOG_REACHABLE", "")] + list(values or []):
         places += [v.strip() for v in re.split(r"[,\s]+", value) if v.strip()]
     return places
 

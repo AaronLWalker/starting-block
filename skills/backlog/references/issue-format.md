@@ -43,12 +43,17 @@ lines.
 
 ```toml
 priorities = ["P0", "P1", "P2"]   # highest first (default P1, P2, P3)
-reachable = ["host"]               # places this repo's sessions can reach (default: only the repo)
 checks = ["python3 -m pytest -q", "python3 scripts/landing-page.py check --offline"]  # sb-backlog run-checks
 ```
 
 It also takes `statuses` (must include `"open"` and `"closed"`) and `done_sections` (heading prefixes that
 count as Done when). Keys it leaves out keep their defaults.
+
+Which `runs-on` places a machine can reach isn't in this file: it's committed, so it would hold on every clone,
+CI runners included. It's per machine (see "Where an issue can be worked" in workflow.md): `reachable =
+["host"]` in `issues/.backlog.local.toml`, which `sb-backlog init` gitignores, or `BACKLOG_REACHABLE=host`.
+A `reachable` left in `.backlog.toml` still works on a person's machine but `check` warns about it; when `$CI`
+is set it's ignored and `check` fails.
 
 ## Body
 
