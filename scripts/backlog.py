@@ -31,6 +31,7 @@ Each issue is `NNN-short-slug.md` with a frontmatter block, one `key: value` per
   depends: 004, 012       # optional: issues that must close first
   runs-on: host           # optional: where the work must happen ("repo" is always reachable)
   hold: 2026-09-15 needs the production database   # optional: an agent stopped here; don't retry
+  owner: sam              # optional: who's working on it (a key of your own starts with `x-`)
   ---
 
   # Title in plain English
@@ -42,7 +43,7 @@ holds steps only a person can do; it stops blocking once every step is ticked (`
 says when it's due); `## Investigate` means the cause is still unknown, so the work is finding it.
 `## Scope` lists the paths a fix may change, as backticked items on a `Paths:` line.
 
-An issue is ready (`list --json`) when it's open, has a Done when, no open depends, no
+An issue is ready (`list --json`) when it's open, has a non-empty Done when, no open depends, no
 unticked Needs, no hold, no Observe or Investigate section, and every runs-on place is reachable:
 "repo", the config's `reachable`, or a `list --reachable NAME` (for a session running somewhere
 else, e.g. the host).
@@ -65,6 +66,7 @@ Standard library only. The backlog directory is --dir, else $BACKLOG_DIR, else
 
 import argparse
 import datetime as dt
+import difflib
 import fnmatch
 import json
 import os
@@ -86,6 +88,7 @@ PRIORITIES = ("P1", "P2", "P3")
 DONE_SECTIONS = ("Done when", "Close when", "Acceptance")
 CONFIG_FILE = ".backlog.toml"
 REQUIRED = ("status", "priority", "opened")
+KNOWN_KEYS = ("status", "priority", "area", "opened", "closed", "depends", "owner", "runs-on", "hold")
 FILE_RE = re.compile(r"^(\d{3,})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
@@ -211,7 +214,8 @@ class Issue:
 
     @property
     def has_done_when(self):
-        return any(self.done_re.match(s) for s in self.sections)
+        """True when a Done when section has something in it (an empty one gives no checks to run)."""
+        return any(self.done_re.match(s) and has_content(self.section_text[s]) for s in self.sections)
 
     def section_lines(self, prefix):
         """Lines of every section whose heading starts with `prefix` (any case), or None if there's none."""
@@ -251,7 +255,7 @@ class Issue:
             "unreachable": unreachable,
             "hold": self.hold,
             "observe": observe,
-            "observe_due": observe is not None and (not observe or observe <= today()),
+            "observe_due": observe is not None and not unreachable and (not observe or observe <= today()),
             "investigate": self.investigate,
             "scope": self.scope,
             "ready": (self.status == "open" and self.has_done_when and not open_deps and not self.needs
@@ -261,6 +265,11 @@ class Issue:
 
 def split_list(value):
     return [v.strip() for v in re.split(r"[,\s]+", value.strip("[] ")) if v.strip()]
+
+
+def has_content(lines):
+    """True when a section's lines hold more than blanks and bare list markers (`-`, `- [ ]`)."""
+    return any(re.sub(r"^(?:[-*+]|\d+[.)])?\s*(?:\[[ xX]\])?", "", l.strip()).strip() for l in lines)
 
 
 def unreachable_places(runs_on, reachable):
@@ -284,6 +293,20 @@ def scope_paths(lines):
         if PATHS_LINE_RE.match(line):
             paths += [p.strip() for p in re.findall(r"`([^`]+)`", line) if p.strip()]
     return paths
+
+
+def bare_paths_lines(lines):
+    """`Paths:` lines of a `## Scope` section that name no backticked path (so they guard nothing)."""
+    return [l for l in lines or [] if PATHS_LINE_RE.match(l) and not re.search(r"`[^`]*\S[^`]*`", l)]
+
+
+def unknown_key_error(key):
+    """Why `key` isn't a frontmatter key this format knows, with a close match if there is one; None if it is."""
+    if key in KNOWN_KEYS or key.startswith("x-"):
+        return None
+    close = difflib.get_close_matches(key, KNOWN_KEYS, n=1)
+    return "unknown key `{}`{} (known: {}; custom keys start with `x-`)".format(
+        key, " (did you mean `{}`?)".format(close[0]) if close else "", ", ".join(KNOWN_KEYS))
 
 
 def in_scope(path, patterns):
@@ -744,6 +767,8 @@ def set_error(issue, key, value, config, by_number):
     n = issue.number
     if key == "title":
         return "the title is the `# ` line under the frontmatter; edit it there"
+    if value and unknown_key_error(key):
+        return unknown_key_error(key)
     if key in REQUIRED and not value:
         return "`{}:` is required, so it can't be removed".format(key)
     if key == "status":
@@ -860,8 +885,17 @@ def check(directory, config=None):
             if i.meta.get("closed"):
                 errors.append("{}: {}, but has a `closed:` date".format(where, i.status))
             if not i.has_done_when:
-                warnings.append("{}: {} with no `## Done when` (refine it before executing)".format(
-                    where, i.status))
+                warnings.append("{}: {} with {} `## Done when` (refine it before executing)".format(
+                    where, i.status, "an empty" if any(i.done_re.match(s) for s in i.sections) else "no"))
+            if bare_paths_lines(i.section_lines("scope")):
+                warnings.append("{}: `## Scope` has a `Paths:` line with no backticked paths, so scope-check "
+                                "can't use it; write them as - Paths: `src/`, `tests/`".format(where))
+            if i.observe == "":
+                warnings.append("{}: `## Observe` has no valid `after YYYY-MM-DD`, so it counts as due now".format(
+                    where))
+        for key in i.meta:
+            if unknown_key_error(key):
+                warnings.append("{}: {}".format(where, unknown_key_error(key)))
         for dep in i.depends:
             if dep not in by_number:
                 errors.append("{}: depends on {}, which doesn't exist".format(where, dep))
@@ -999,9 +1033,14 @@ def cmd_scope_check(args):
         require_dir(d)
         issues, _ = load(d)
         issue = find_issue(d, issues, args.number)
-        name, patterns = "Issue " + issue.number, issue.scope
+        name, patterns, lines = "Issue " + issue.number, issue.scope, issue.section_lines("scope")
     if not patterns:
-        print("{} has no `## Scope` with a `Paths:` line; nothing to check against.".format(name), file=sys.stderr)
+        if bare_paths_lines(lines):
+            print("{} has a `Paths:` line in its `## Scope` but no backticked paths (write them as "
+                  "- Paths: `src/`); nothing to check against.".format(name), file=sys.stderr)
+        else:
+            print("{} has no `## Scope` with a `Paths:` line; nothing to check against.".format(name),
+                  file=sys.stderr)
         return 3
     top = git(["rev-parse", "--show-toplevel"], d if d.is_dir() else None)
     if not top:

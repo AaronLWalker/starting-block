@@ -190,6 +190,41 @@ class BacklogTest(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertIn("no `## Done when`", warnings[0])
 
+    def test_empty_done_when_isnt_ready(self):
+        _, out = run("--dir", str(self.dir), "new", "--title", "X")
+        self.assertIn("## Done when\n", Path(out.strip()).read_text())
+        self.write("002-b.md", tail="\n## Acceptance\n- [ ]\n-\n\n")
+        self.write("003-c.md")
+        run("--dir", str(self.dir), "index")
+        errors, warnings = self.check()
+        self.assertEqual(errors, [])
+        self.assertIn("001-x.md: open with an empty `## Done when` (refine it before executing)", warnings)
+        self.assertEqual(len(warnings), 1)  # 002's empty Acceptance doesn't matter: its Done when has a line
+        self.assertEqual(run("--dir", str(self.dir), "check", "--strict")[0], 1)
+        data = self.listing()
+        self.assertEqual((data["001"]["ready"], data["002"]["ready"], data["003"]["ready"]), (False, True, True))
+        (self.dir / "002-b.md").write_text((self.dir / "002-b.md").read_text().replace("It isn't.\n", ""))
+        self.assertFalse(self.listing()["002"]["ready"])  # only an empty bullet and checkbox left
+
+    def test_check_warns_on_scope_without_backticks_bad_observe_dates_and_unknown_keys(self):
+        self.write("001-a.md", tail="\n## Scope\n- Paths: app.py, tests/\n")
+        self.write("002-b.md", tail="\n## Observe\nCheck after 10/30/2026.\n")
+        self.write("003-c.md", tail="\n## Observe\nCheck after 2026-13-45.\n")
+        self.write("004-d.md", tail="\n## Observe\nCheck after next week.\n")
+        self.write("005-e.md", extra="prio: P1\nx-team: infra\nowner: sam\n")
+        self.write("006-f.md", tail="\n## Scope\n- Paths: `app.py`\n## Observe\nAfter 2026-01-05.\n")
+        run("--dir", str(self.dir), "index")
+        errors, warnings = self.check()
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(w.split(":")[0] for w in warnings),
+                         ["001-a.md", "002-b.md", "003-c.md", "004-d.md", "005-e.md"])
+        text = "\n".join(warnings)
+        self.assertIn("001-a.md: `## Scope` has a `Paths:` line with no backticked paths", text)
+        for n in ("002-b", "003-c", "004-d"):
+            self.assertIn(n + ".md: `## Observe` has no valid `after YYYY-MM-DD`", text)
+        self.assertIn("005-e.md: unknown key `prio` (did you mean `priority`?)", text)
+        self.assertNotIn("x-team", text)
+
     def test_check_exit_codes(self):
         self.assertEqual(run("--dir", str(self.dir), "check")[0], 0)
         (self.dir / "001-a.md").write_text("---\nstatus: open\npriority: P2\nopened: 2026-01-01\n---\n\n# A\n")
@@ -253,7 +288,9 @@ class BacklogTest(unittest.TestCase):
             ("depends=1", "itself"),
             ("depends=two", "isn't an issue number"),
             ("title=New title", "edit it there"),
-            ("note=a # b", "starts a comment"),
+            ("x-note=a # b", "starts a comment"),
+            ("prio=P1", "unknown key `prio` (did you mean `priority`?)"),
+            ("color=red", "custom keys start with `x-`"),
             ("owner", "isn't key=value"),
             ("bad key=x", "isn't key=value"),
         ]:
@@ -287,7 +324,7 @@ class BacklogTest(unittest.TestCase):
         self.assertIn("Fix the frontmatter first", fails("--dir", str(self.dir), "set", "3", "owner=sam"))
 
     def test_frontmatter_still_accepts_comments_blanks_and_empty_values(self):
-        self.write("001-a.md", extra="# a comment\n\n  # an indented comment\nowner:\nnote: x  # trailing comment\n")
+        self.write("001-a.md", extra="# a comment\n\n  # an indented comment\nowner:\nx-note: x  # trailing comment\n")
         run("--dir", str(self.dir), "index")
         self.assertEqual(self.check(), ([], []))
 
@@ -423,7 +460,8 @@ class BacklogTest(unittest.TestCase):
         self.write("004-d.md", tail="\n## Investigate\n- Why does the cache miss on Mondays?\n")
         self.write("005-e.md", tail="\n## Scope\n- Paths: `src/export.py`, `tests/`\n- Not: the CSV header\n")
         run("--dir", str(self.dir), "index")
-        self.assertEqual(self.check(), ([], []))
+        self.assertEqual(self.check(), ([], [
+            "002-b.md: `## Observe` has no valid `after YYYY-MM-DD`, so it counts as due now"]))
         data = self.listing()
         self.assertEqual((data["001"]["observe"], data["001"]["observe_due"], data["001"]["ready"]),
                          ("2026-01-05", True, False))
@@ -436,6 +474,14 @@ class BacklogTest(unittest.TestCase):
         self.assertIn("[observing, due]", out)
         self.assertIn("[observing until 2999-01-01]", out)
         self.assertIn("[investigating]", out)
+
+    def test_observe_isnt_due_where_it_cant_be_seen(self):
+        self.write("001-a.md", extra="runs-on: lab-switch\n", tail="\n## Observe\nAfter 2026-01-05.\n")
+        self.write("002-b.md", extra="runs-on: lab-switch\n", tail="\n## Observe\nWatch the log.\n")
+        data = self.listing()
+        self.assertEqual((data["001"]["observe_due"], data["002"]["observe_due"]), (False, False))
+        data = self.listing("--reachable", "lab-switch")
+        self.assertEqual((data["001"]["observe_due"], data["002"]["observe_due"]), (True, True))
 
     def test_in_scope_patterns(self):
         pats = ["src/export.py", "tests/", "docs", "*.md", "./lib/[ab].py"]
@@ -615,6 +661,11 @@ class ScopeCheckTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(self.scope("2")[0], 3)
         self.assertIn("no `## Scope`", err.getvalue())
+        (self.dir / "002-b.md").write_text(ISSUE.format(status="open", priority="P2", title="B", extra="",
+                                                        tail="\n## Scope\n- Paths: app.py, tests/\n"))
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.scope("2")[0], 3)
+        self.assertIn("has a `Paths:` line in its `## Scope` but no backticked paths", err.getvalue())
         body = self.root.parent / (self.root.name + "-body.md")
         try:
             body.write_text("Priority: P2\n\n## Scope\n- **Paths:** `docs/`\n\n## Done when\n- ok\n")
