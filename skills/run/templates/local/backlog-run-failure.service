@@ -1,0 +1,11 @@
+# The failure hook for backlog-run.service, started by its OnFailure=: records the failure (so the next
+# success reports an all clear) and runs ON_FAILURE from backlog-run.env.
+# (Template from the Starting Block plugin's `run` skill. Setup: see the comments in backlog-run.service.)
+
+[Unit]
+Description=Starting Block backlog run: failure hook
+
+[Service]
+Type=oneshot
+ExecStart=%h/.config/backlog-run/backlog-run.sh failed
+TimeoutStartSec=5min

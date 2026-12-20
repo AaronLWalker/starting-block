@@ -1,0 +1,53 @@
+# Work through the backlog on this host: one firing of /starting-block:run in a dedicated worktree, started
+# by backlog-run.timer. (Template from the Starting Block plugin's `run` skill, with backlog-run.timer,
+# backlog-run-failure.service, backlog-run.sh and backlog-run.env.)
+#
+# Use it instead of the GitHub Actions template (backlog-run.yml) when the issues need this host's services
+# or data. It has no hosted runner around it, so the only limits are the ones set here and in the env file.
+#
+# Setup, once, as the user that will own the runs (not root):
+# 1. Make a clone used only by these runs; each firing resets it and discards anything left in it:
+#      git clone <your-repo-url> ~/backlog-run/<your-repo>
+# 2. Install Claude Code and the plugin for this user and sign in (or put an API key in the env file):
+#      claude plugin marketplace add AaronLWalker/starting-block
+#      claude plugin install starting-block@starting-block
+#    Update them deliberately, not on every firing.
+# 3. Copy the files:
+#      mkdir -p ~/.config/backlog-run ~/.config/systemd/user
+#      cp backlog-run.sh backlog-run.env ~/.config/backlog-run/
+#      chmod 700 ~/.config/backlog-run/backlog-run.sh && chmod 600 ~/.config/backlog-run/backlog-run.env
+#      cp backlog-run.service backlog-run-failure.service backlog-run.timer ~/.config/systemd/user/
+# 4. Edit ~/.config/backlog-run/backlog-run.env: WORKTREE, RUN_ARGS, the allowed and denied tools, and
+#    the ON_FAILURE / ON_SUCCESS hooks (for example mail, with an all clear after a failure).
+# 5. Protect the default branch (branch protection or a ruleset requiring a pull request) if the run can
+#    push at all: "never push to the default branch, never merge" is an instruction to the model, and
+#    DISALLOWED_TOOLS and the protection are what enforce it. Prefer a token scoped to this one repo.
+# 6. In issues/.backlog.toml, list the repo's offline checks in `checks`, so the run can tell a green
+#    baseline from a red one. Issues marked `runs-on: <place>` are worked only if that place is in
+#    `reachable`: add this host's name only for work you accept being done here unattended.
+# 7. Try it, then turn on the timer:
+#      ~/.config/backlog-run/backlog-run.sh dry-run      # resets the worktree; git status must be empty
+#      systemctl --user daemon-reload
+#      systemctl --user start backlog-run.service        # one real firing; waits until it ends
+#      journalctl --user -u backlog-run.service -e       # its log; reports: ~/.local/state/backlog-run/
+#      systemctl --user enable --now backlog-run.timer
+#      loginctl enable-linger "$USER"                    # so the timer fires while you're logged out
+#
+# Roll back: systemctl --user disable --now backlog-run.timer, delete the three unit files from
+# ~/.config/systemd/user/, then systemctl --user daemon-reload. Nothing else is installed.
+#
+# Outcomes: the unit succeeds when the run ends normally (issues done or stopped, or nothing ready) and
+# fails on a setup error, a claude failure, an empty report, FAIL_PATTERN, or TimeoutStartSec; a failure
+# starts backlog-run-failure.service (ON_FAILURE). systemd never starts this unit while it's still running,
+# so two firings never pick the same issue; start it with systemctl, not by running the script directly.
+
+[Unit]
+Description=Starting Block backlog run (one firing)
+OnFailure=backlog-run-failure.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.config/backlog-run/backlog-run.sh run
+# The longest a firing may take; then it's stopped and counts as failed. A oneshot has no limit otherwise.
+TimeoutStartSec=2h
+Nice=10
