@@ -13,6 +13,7 @@
   index                rewrite the README's index table from the issue files
   check                fail if any issue file or the index is malformed or out of step
   run-checks           run the `checks` commands from .backlog.toml at the git root; exit 1 if any fail
+  config [KEY]         print the settings in effect (.backlog.toml plus defaults), or one of them (--json)
   scope-check N        fail if a change touches paths outside issue N's `## Scope` (--range A..B, else the
                        uncommitted changes; --body FILE checks against a Markdown body instead, e.g. GitHub's)
   install-hook         copy this script into the repo's scripts/ and run `check` from
@@ -55,6 +56,8 @@ An optional `.backlog.toml` in the backlog directory changes the vocabulary
   done_sections = ["Done when", "Acceptance"]    # heading prefixes that count as Done when
   reachable = ["host"]                           # runs-on places this checkout can work in (default [])
   checks = ["python3 -m unittest"]               # shell commands for run-checks, run from the git root
+  close = "after-deploy"                         # when agents close an issue: after-review (default),
+                                                 # after-deploy or never (a string, not a list)
 
 `check` also warns when the repo has .githooks/ but this clone doesn't use it (unless $CI is set),
 and when the repo's scripts/backlog.py or scripts/secret_scan.py differs from this copy.
@@ -85,6 +88,7 @@ STATUSES = ("open", "closed")
 PRIORITIES = ("P1", "P2", "P3")
 DONE_SECTIONS = ("Done when", "Close when", "Acceptance")
 CONFIG_FILE = ".backlog.toml"
+CLOSE_POLICIES = ("after-review", "after-deploy", "never")  # the first is the default
 REQUIRED = ("status", "priority", "opened")
 FILE_RE = re.compile(r"^(\d{3,})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -354,7 +358,7 @@ def parse_frontmatter(text):
 def load_config(directory):
     """Read `.backlog.toml` from the backlog directory, with the defaults for anything it leaves out."""
     config = {"statuses": STATUSES, "priorities": PRIORITIES, "done_sections": DONE_SECTIONS,
-              "reachable": (), "checks": ()}
+              "reachable": (), "checks": (), "close": CLOSE_POLICIES[0]}
     path = Path(directory) / CONFIG_FILE
     if path.is_file():
         if tomllib is None:
@@ -368,6 +372,12 @@ def load_config(directory):
         for key, value in data.items():
             if key not in config:
                 sys.exit("{}: unknown key `{}` (expected {})".format(path, key, ", ".join(sorted(config))))
+            if key == "close":  # the one string setting
+                if value not in CLOSE_POLICIES:
+                    sys.exit("{}: `close` must be one of {} (a string)".format(
+                        path, ", ".join('"{}"'.format(c) for c in CLOSE_POLICIES)))
+                config[key] = value
+                continue
             may_be_empty = key in ("reachable", "checks")
             if not isinstance(value, list) or not (value or may_be_empty) \
                     or not all(isinstance(v, str) and v.strip() for v in value):
@@ -960,6 +970,26 @@ def cmd_run_checks(args):
     return 1 if failed else 0
 
 
+def cmd_config(args):
+    """Print the settings in effect. Works without a backlog directory (e.g. GitHub Issues): defaults then."""
+    config = load_config(backlog_dir(args.dir))
+    shown = {k: (list(v) if isinstance(v, tuple) else v) for k, v in config.items() if k != "done_re"}
+    if args.key:
+        if args.key not in shown:
+            sys.exit("Unknown setting `{}` (expected {})".format(args.key, ", ".join(sorted(shown))))
+        shown = {args.key: shown[args.key]}
+    if args.json:
+        print(json.dumps(shown[args.key] if args.key else shown, indent=2))
+    elif args.key:
+        value = shown[args.key]
+        for v in (value if isinstance(value, list) else [value]):
+            print(v)
+    else:
+        for k in sorted(shown):
+            print("{} = {}".format(k, json.dumps(shown[k])))
+    return 0
+
+
 def changed_paths(root, rng):
     """Paths (relative to the git root) changed in `rng` (`A..B`, `A...B` or one commit), or else
     uncommitted: staged, unstaged and untracked. Renames count as both paths. None if git fails."""
@@ -1202,6 +1232,10 @@ def main(argv=None):
 
     sub.add_parser("run-checks", help="run the `checks` commands from .backlog.toml at the git root")
 
+    p = sub.add_parser("config", help="print the settings in effect, or one of them")
+    p.add_argument("key", nargs="?", help="one setting, e.g. close")
+    p.add_argument("--json", action="store_true")
+
     p = sub.add_parser("scope-check", help="fail if a change touches paths outside an issue's `## Scope`")
     p.add_argument("number", nargs="?")
     p.add_argument("--range", help="commits to check: A..B, A...B or one commit (default: uncommitted changes)")
@@ -1214,7 +1248,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     return {"init": cmd_init, "list": cmd_list, "next": cmd_next, "new": cmd_new, "close": cmd_close,
             "reopen": cmd_reopen, "hold": cmd_hold, "set": cmd_set, "index": cmd_index, "check": cmd_check,
-            "run-checks": cmd_run_checks, "scope-check": cmd_scope_check,
+            "run-checks": cmd_run_checks, "config": cmd_config, "scope-check": cmd_scope_check,
             "install-hook": cmd_install_hook}[args.cmd](args)
 
 

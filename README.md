@@ -29,7 +29,8 @@ launcher; the plugin finds `python3`, `python` or `py` itself. Update with
 ## First 10 minutes
 
 Using GitHub Issues already? Skip step 1: Claude reads and writes your GitHub issues (it needs the `gh`
-CLI logged in, or GitHub tools in Claude Code), and closes them through `Fixes #N` in your PRs.
+CLI logged in, or GitHub tools in Claude Code), and closes them through `Fixes #N` in your PRs (or leaves
+them open until a deployment: see [When issues close](#when-issues-close)).
 
 1. **Start a backlog.** Ask: *"Set up an issue backlog in this repo."* Claude creates `issues/README.md`
    (conventions and an index table).
@@ -44,7 +45,8 @@ CLI logged in, or GitHub tools in Claude Code), and closes them through `Fixes #
 5. **Next.** *"What should I work on next?"* Claude triages the backlog and names the issues that are
    ready.
 
-Claude asks before running commands that change things outside the repo, and never pushes unless you ask.
+Claude asks before running commands that change things outside the repo, and never pushes unless you ask
+(or gave a standing go-ahead such as "push whenever the tests and the review pass").
 Only *execute* commits on its own; the other skills leave their changes for you to review. A label, a plan
 or a passing review is never permission on its own: that comes from what you ask for.
 
@@ -112,7 +114,8 @@ How the skills commit, close issues and handle teams and pull requests: [workflo
 ## Running the backlog unattended
 
 `/starting-block:run` works the ready issues in order. Each issue gets a fresh subagent running `execute`,
-then two more running `review` on its commit; only a change both pass is closed. A change review blocks
+then two more running `review` on its commit; only a change both pass is closed (or, with a deferred
+[closure policy](#when-issues-close), recorded as awaiting deployment and left open). A change review blocks
 gets one more attempt, then the issue goes on hold with the findings.
 The run stops after `--max N` issues attempted (default 5), when nothing ready is left, after two failures
 in a row, or at once if your checks are already failing or its own setup breaks (a denied tool, a refused
@@ -142,10 +145,34 @@ with `runs-on: host` and runs skip it from the start.
   labelled issues opened by anyone but the repo's owner, members and collaborators: to have one worked,
   open your own issue with the text you approved.
 
+## When issues close
+
+Claude keeps four stages apart and never reports a later one than it reached: **verified** (the Done when
+and your checks pass), **reviewed** (both reviews passed and the main session accepted the change),
+**published** (pushed or merged) and **deployed** (the deployment ran and its checks passed).
+
+- **Publishing** needs your permission. A standing grant counts within the limits you set ("push to main
+  whenever the tests and the review pass"): once they pass, Claude publishes without asking again. A
+  command in your docs, a label, a passing test or a subagent's say-so is never a grant, and the grant
+  doesn't cover anything your instructions protect.
+- **Closing** follows `close` in `issues/.backlog.toml` (a file holding only settings also works for GitHub
+  Issues):
+  - `after-review` (default): close once review passes (`Fixes #N` in the PR for GitHub Issues).
+  - `after-deploy`: reference the issue without closing it (`Refs #N`), keep it open through merge or push,
+    and close it only after the deployment and its checks pass. An issue whose Done when needs a
+    deployment is treated this way under `after-review` too.
+  - `never`: agents never close issues; they report the evidence and a person closes them.
+
+  While an issue waits, a file backlog records the reviewed commit or PR and an unticked
+  `## Needs <who>` checklist with the remaining step, so no run redoes it. File-backlog issues are never
+  written as `#N` in commits or PRs: on GitHub that would point at, or close, a different issue.
+
 ## Teams, pull requests and monorepos
 
 - Close an issue on the same branch as its fix, and cite the PR (`Fixed in #123`): squash merges change
   commit hashes.
+- Branches Claude creates for an issue are always `issue-NNN-<slug>`, so runs can tell an issue is already
+  in flight.
 - If two branches add the same issue number, whoever merges second renumbers theirs. On an index
   conflict, take either side and run `sb-backlog index`.
 - Add `owner: <name>` when you pick an issue up.
