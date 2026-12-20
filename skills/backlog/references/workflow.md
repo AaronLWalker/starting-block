@@ -70,9 +70,11 @@ finds such steps; in GitHub Issues it's a `runs-on:<name>` label.
 
 An issue's `## Scope` says what its fix may touch: a `Paths:` line of backticked paths (`src/export.py`,
 `tests/`, `docs/*.md`), and `Not:` lines for what it must not do. `sb-backlog scope-check N` fails when the
-uncommitted changes (or `--range A..B`) touch a path outside them; the backlog's own files are always in
-scope. Exit 3 means the issue has no Scope, so there's nothing to check. For a GitHub issue, save its body to
-a file outside the repo and pass `--body <file>`. A fix that needs more than its Scope goes back to `refine`;
+uncommitted changes (or `--range A..B`) touch a path outside them. Only the issue's own file and the index
+are in scope without being listed; `.backlog.toml` (it holds the checks) and other issues' files are not,
+unless the Scope lists them, so a fix can't quietly loosen its checks or another issue's Scope. Exit 3
+means the issue has no Scope, so there's nothing to check. For a GitHub issue, save its body to a file
+outside the repo and pass `--body <file>`. A fix that needs more than its Scope goes back to `refine`;
 it isn't widened on the way.
 
 ## Holds
@@ -81,6 +83,23 @@ When `execute` stops on an issue for a reason that will still be true next time,
 `sb-backlog hold N --reason "<why, in a line>"` (GitHub Issues: an `on-hold` label plus a comment). Held
 issues aren't `ready`, so `run` doesn't pick them again. Whoever fixes the reason (a person, or `refine`)
 clears it with `sb-backlog set N hold=` (or removes the label).
+
+## Unattended: every write is reviewed, or only proposed
+
+Unattended (under `run`, or with no one to ask), a change reaches the repo or the tracker only once an
+independent review has passed it; the one exception is holding or closing the issue being worked. These
+four rules take precedence over the steps they name, here and in `execute` and `run`:
+- **Records and the instructions file.** After review, closing writes only the issue's own file and the
+  index (`sb-backlog close`). A fact for the repo's instructions file (execute step 6.3) and updates to the
+  records the issue links to ("Keep the records in step") go in the report, and in PR mode the PR body,
+  as proposals with the exact text and file, for a person to apply. Never edit them.
+- **Follow-up issues.** Don't open one, in files or on GitHub: put it in the report (and PR body) as a
+  draft with a title, Problem and Done when. Two runs creating issues on two branches clash on numbers.
+- **Already fixed.** Don't close it on your own evidence: hold it with the evidence (GitHub: a comment
+  and the `on-hold` label), as execute's "When you stop" says, so a person or `refine` can close it. The
+  result is `stopped`.
+- **No independent review.** Without a subagent tool nothing can review the change, so check before
+  starting work: stop as `failed`, and close nothing.
 
 ## Is the problem still there?
 
@@ -122,6 +141,7 @@ When an issue closes, update every record that tracks it in the same commit, bef
 issue and the index (`sb-backlog close`), and anything the issue links to that tracks it: a spec, brief or
 plan whose checklist or build log names it (tick the item, add a dated line with what shipped, the commit or
 PR, and how it was verified), and a parent issue's checklist. Don't hunt for records the issue doesn't name.
+Unattended, propose these updates instead of making them ("Unattended: every write is reviewed").
 
 ## Commits
 

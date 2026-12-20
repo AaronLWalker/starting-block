@@ -586,7 +586,7 @@ class ScopeCheckTest(unittest.TestCase):
     def test_uncommitted_changes(self):
         self.put("src/a.py")
         self.put("README.md")
-        run("--dir", str(self.dir), "hold", "1", "--reason", "x")  # the backlog is always in scope
+        run("--dir", str(self.dir), "hold", "1", "--reason", "x")  # its own file and the index are in scope
         code, out = self.scope("1")
         self.assertEqual(code, 0, out)
         self.assertIn("In scope: 3 file(s)", out)
@@ -595,6 +595,42 @@ class ScopeCheckTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("outside the Scope of Issue 001", out)
         self.assertIn("  setup.py", out)
+
+    def test_rest_of_the_backlog_is_out_of_scope(self):
+        self.put("src/a.py")
+        run("--dir", str(self.dir), "close", "1", "--resolution", "done")  # own file + index: allowed
+        self.assertEqual(self.scope("1")[0], 0)
+        self.put("issues/.backlog.toml", 'checks = ["true"]\n')  # weakening the checks
+        code, out = self.scope("1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("  issues/.backlog.toml", out)
+        self.assertIn("must be named in the Scope", out)
+        (self.root / "issues/.backlog.toml").unlink()
+        self.put("issues/002-b.md", "widened\n")  # another issue's Scope or Allowed commands
+        code, out = self.scope("1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("  issues/002-b.md", out)
+        self.put("issues/003-new.md")  # a follow-up issue created mid-fix
+        self.assertIn("  issues/003-new.md", self.scope("1")[1])
+
+    def test_scope_can_name_backlog_files(self):
+        (self.dir / "001-a.md").write_text(ISSUE.format(
+            status="open", priority="P2", title="A", extra="",
+            tail="\n## Scope\n- Paths: `src/`, `issues/.backlog.toml`\n"))
+        self.commit("scope names the config")
+        self.put("issues/.backlog.toml", 'checks = ["python3 -m unittest"]\n')
+        self.assertEqual(self.scope("1")[0], 0)
+
+    def test_body_file_allows_no_backlog_files(self):
+        body = self.root.parent / (self.root.name + "-body.md")
+        try:
+            body.write_text("## Scope\n- Paths: `docs/`\n")
+            self.put("docs/x.md")
+            self.assertEqual(self.scope("--body", str(body))[0], 0)
+            self.put("issues/README.md", "edited\n")
+            self.assertEqual(self.scope("--body", str(body))[0], 1)
+        finally:
+            body.unlink()
 
     def test_ranges_and_renames(self):
         start = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, capture_output=True,
