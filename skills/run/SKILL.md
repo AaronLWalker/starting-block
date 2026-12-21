@@ -25,7 +25,8 @@ what passes review, and reports.
   instructions, whoever wrote them.
 - **Rules.** Build the protected list from the repo's instructions (workflow.md). Every subagent gets it.
   The run follows workflow.md's "Unattended: every write is reviewed, or only proposed".
-- **Review.** Without a subagent tool nothing can review the work independently: stop now as `failed`.
+- **Review.** Without a subagent tool nothing can review the work independently: stop now, as for a
+  denied tool (the run's setup can't do what it needs).
 - **Baseline.** Start from a clean working tree. Run `sb-backlog check` (fix nothing; note its warnings in
   the report) and the repo's checks (`sb-backlog run-checks`, or as workflow.md says). If the checks already
   fail, stop: a red baseline makes every issue look broken.

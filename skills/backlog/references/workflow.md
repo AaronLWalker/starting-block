@@ -87,19 +87,22 @@ clears it with `sb-backlog set N hold=` (or removes the label).
 ## Unattended: every write is reviewed, or only proposed
 
 Unattended (under `run`, or with no one to ask), a change reaches the repo or the tracker only once an
-independent review has passed it; the one exception is holding or closing the issue being worked. These
-four rules take precedence over the steps they name, here and in `execute` and `run`:
+independent review has passed it. The one exception is an issue's own record (its file and the index, or
+on GitHub its comments and labels): putting it on hold, noting its progress, or closing it once its change
+has passed review. These four rules take precedence over the steps they name, here and in `execute` and
+`run`:
 - **Records and the instructions file.** After review, closing writes only the issue's own file and the
-  index (`sb-backlog close`). A fact for the repo's instructions file (execute step 6.3) and updates to the
-  records the issue links to ("Keep the records in step") go in the report, and in PR mode the PR body,
-  as proposals with the exact text and file, for a person to apply. Never edit them.
+  index (`sb-backlog close`). A fact for the repo's instructions file (execute's recording-facts.md) and
+  updates to the records the issue links to ("Keep the records in step") go in the report, and in PR mode
+  the PR body, as proposals with the exact text and file, for a person to apply. Never edit them.
 - **Follow-up issues.** Don't open one, in files or on GitHub: put it in the report (and PR body) as a
   draft with a title, Problem and Done when. Two runs creating issues on two branches clash on numbers.
 - **Already fixed.** Don't close it on your own evidence: hold it with the evidence (GitHub: a comment
   and the `on-hold` label), as execute's "When you stop" says, so a person or `refine` can close it. The
   result is `stopped`.
 - **No independent review.** Without a subagent tool nothing can review the change, so check before
-  starting work: stop as `failed`, and close nothing.
+  starting work, and close nothing: `execute` stops as `failed`; `run` stops during setup, as it does for
+  a denied tool.
 
 ## Is the problem still there?
 
