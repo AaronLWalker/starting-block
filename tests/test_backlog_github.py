@@ -98,6 +98,15 @@ class NormalizeTest(unittest.TestCase):
 
 
 class CommandTest(unittest.TestCase):
+    def test_trust_and_hold_labels_arent_areas(self):
+        i = gh.normalize([issue(1, labels=["On hold", "docs"])])[0]
+        self.assertEqual((i["hold"], i["area"]), ("on-hold label", ["docs"]))
+        self.assertEqual(gh.normalize([issue(1, labels=["on_hold"])])[0]["hold"], "on-hold label")
+        raw = [issue(1, labels=["agent-ok", "area:auth"])]
+        raw[0]["authorAssociation"] = "OWNER"
+        self.assertEqual(gh.select(gh.normalize(raw), "open", "Agent-OK")[0]["area"], ["auth"])
+        self.assertEqual(gh.select(gh.normalize(raw), "open")[0]["area"], ["agent-ok", "auth"])
+
     def test_label_filter(self):
         issues = gh.normalize([issue(1, labels=["P2", "Agent-OK"]), issue(2, labels=["P1"]), issue(3)])
         self.assertEqual([i["number"] for i in gh.select(issues, "open", "agent-ok")], ["#1"])

@@ -112,6 +112,63 @@ class BacklogTest(unittest.TestCase):
         self.assertIn("| P2 (closed) |", (self.dir / "README.md").read_text())
         self.assertEqual(self.check(), ([], []))
 
+    def test_close_and_hold_confirm_and_close_warns_without_a_resolution(self):
+        self.write("001-a.md")
+        self.write("002-b.md")
+        run("--dir", str(self.dir), "index")
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code, out = run("--dir", str(self.dir), "close", "1")
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("Closed 001: "), out)
+        self.assertIn("issue 001 has no `## Resolution`", err.getvalue())
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            run("--dir", str(self.dir), "close", "2", "--resolution", "Fixed in abc123.")
+        self.assertEqual(err.getvalue(), "")
+        run("--dir", str(self.dir), "reopen", "2")
+        _, out = run("--dir", str(self.dir), "hold", "2", "--reason", "needs a person")
+        self.assertTrue(out.startswith("Put 002 on hold: "), out)
+
+    def test_new_warns_on_a_duplicate_title_and_rejects_a_missing_depends(self):
+        self.write("001-a.md", title="The cache isn't cleared on deploy")
+        run("--dir", str(self.dir), "index")
+        for title, word in [("The cache isn't cleared on deploy", "this"), ("the cache isnt cleared on deploy!", "a similar"),
+                            ("The cache isn't cleared on deploys", "a similar")]:
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                code, _ = run("--dir", str(self.dir), "new", "--title", title)
+            self.assertEqual(code, 0)
+            self.assertIn("warning: 001-a.md already has {} title".format(word), err.getvalue(), title)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            run("--dir", str(self.dir), "new", "--title", "Logs fill the disk")
+        self.assertEqual(err.getvalue(), "")
+        before = sorted(p.name for p in self.dir.iterdir())
+        self.assertIn("no issue 099", fails("--dir", str(self.dir), "new", "--title", "X", "--depends", "99"))
+        self.assertIn("isn't an issue number", fails("--dir", str(self.dir), "new", "--title", "X", "--depends", "a"))
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), before)
+        code, out = run("--dir", str(self.dir), "new", "--title", "Y", "--depends", "1")
+        self.assertIn("depends: 1\n", Path(out.strip()).read_text())
+
+    def test_slug_transliterates_accents(self):
+        self.assertEqual(backlog.slugify("Café ñ — 日本語"), "cafe-n")
+        self.assertEqual(backlog.slugify("日本語"), "issue")
+
+    def test_dir_after_the_command(self):
+        self.write("001-a.md")
+        run("--dir", str(self.dir), "index")
+        _, before = run("--dir", str(self.dir), "list")
+        _, after = run("list", "--dir", str(self.dir))
+        self.assertEqual(after, before)
+        self.assertEqual(run("check", "--dir", str(self.dir))[0], 0)
+        self.assertEqual(run("--dir", "nowhere", "check", "--dir", str(self.dir))[0], 0)  # the later one wins
+
+    def test_misspelt_headings_are_named(self):
+        self.write("001-a.md", tail="\n## Done wen\nx\n## Scop\n- Paths: `a`\n## Observation notes\ny\n")
+        self.write("002-b.md", tail="\n## Rollback\nz\n## Notes\nn\n## Needs the owner\n- [x] ok\n")
+        run("--dir", str(self.dir), "index")
+        errors, warnings = self.check()
+        self.assertEqual(errors, [])
+        self.assertEqual(warnings, ["001-a.md: `## Done wen` looks like a misspelt `## Done when`, so it's ignored",
+                                    "001-a.md: `## Scop` looks like a misspelt `## Scope`, so it's ignored"])
+
     def test_writes_lf_line_endings(self):
         run("--dir", str(self.dir), "new", "--title", "Line endings", "--priority", "P3")
         for f in self.dir.glob("*.md"):
@@ -682,6 +739,55 @@ class InstallHookTest(unittest.TestCase):
         self.assertTrue(text.endswith("\necho existing\nexit 0\n"), text)
         self.install()
         self.assertEqual(self.hook.read_text(), text)
+
+    def test_offers_to_chain_the_clones_own_hook(self):
+        legacy = self.root / ".git" / "hooks" / "pre-commit"
+        _, out = self.install()
+        self.assertNotIn("--chain-existing", out)
+        legacy.write_text("#!/bin/sh\necho legacy ran > legacy.txt\nexit 1\n")
+        legacy.chmod(0o755)
+        _, out = self.install()
+        self.assertIn("This clone has its own .git/hooks/pre-commit hook", out)
+        self.assertIn("--chain-existing", out)
+        self.assertNotIn("git-common-dir", self.hook.read_text())
+        _, out = self.install("--chain-existing")
+        self.assertNotIn("This clone has its own", out)
+        text = self.hook.read_text()
+        self.assertIn('LEGACY="$(git rev-parse --git-common-dir)/hooks/pre-commit"', text)
+        self.assertEqual(text.count(backlog.HOOK_START), 1)
+        self.git("config", "core.hooksPath", ".githooks")
+        _, out = self.install()  # re-run without the flag: the chain goes, so say so again
+        self.assertIn("own .git/hooks/pre-commit hook, which git skips while core.hooksPath is .githooks", out)
+        self.assertNotIn("git-common-dir", self.hook.read_text())
+        self.git("config", "core.hooksPath", ".husky")
+        _, out = self.install()
+        self.assertNotIn("This clone has its own", out)  # git runs neither hook; that has its own message
+
+    @unittest.skipIf(os.name == "nt", "the chained hook's executable bit is a POSIX matter")
+    def test_chained_hook_runs_and_can_block_the_commit(self):
+        legacy = self.root / ".git" / "hooks" / "pre-commit"
+        legacy.write_text("#!/bin/sh\necho legacy ran >&2\nexit 1\n")
+        legacy.chmod(0o755)
+        self.install("--chain-existing")
+        self.git("config", "core.hooksPath", ".githooks")
+        (self.root / "a.txt").write_text("a\n")
+        self.git("add", "-A")
+        result = self.git("commit", "-qm", "x")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("legacy ran", result.stderr)
+        legacy.write_text("#!/bin/sh\nexit 0\n")
+        result = self.git("commit", "-qm", "x")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_keeps_another_marked_block(self):
+        self.hook.parent.mkdir()
+        drift = "# >>> drift-guard: docs/api.md >>>\necho drift\n# <<< drift-guard: docs/api.md <<<\n"
+        self.hook.write_text("#!/bin/sh\n" + drift)
+        self.install()
+        self.install("--with-secret-scan")
+        text = self.hook.read_text()
+        self.assertTrue(text.endswith("\n" + drift), text)
+        self.assertEqual(text.count(backlog.HOOK_START), 1)
 
     def test_refuses_a_hook_that_isnt_sh(self):
         self.hook.parent.mkdir()
