@@ -135,7 +135,8 @@ with `runs-on: host` and runs skip it from the start.
 - **On a schedule:** copy [`skills/run/templates/backlog-run.yml`](skills/run/templates/backlog-run.yml) to
   `.github/workflows/`. It runs weekdays in PR mode with a cost cap and a pinned plugin version; the comments
   at its top cover the secrets. A runner can't reach your servers, so it suits repos whose work is in the
-  repo; for an ops repo, it will only pick the repo-only issues.
+  repo; for an ops repo, it will only pick the repo-only issues. To run on your own host instead (Linux,
+  systemd), use the user service and timer in [`skills/run/templates/local/`](skills/run/templates/local/).
 - **GitHub Issues on a public repo:** anyone can open an issue, and its text becomes Claude's instructions.
   The run only works issues carrying a label you apply (`--label agent-ok`); only people with triage
   rights can add labels. An issue's author can still edit it after you label it, so the run also skips

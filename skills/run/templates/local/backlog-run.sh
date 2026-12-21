@@ -74,6 +74,7 @@ reset_worktree() {
 }
 
 claude_command() {
+    command -v "$CLAUDE" > /dev/null 2>&1 || die "can't find $CLAUDE on PATH ($PATH); set PATH or CLAUDE in $CONFIG"
     set -- "$CLAUDE" -p "/starting-block:run $RUN_ARGS" --permission-mode acceptEdits \
         --allowedTools "$ALLOWED_TOOLS"
     if [ -n "$DISALLOWED_TOOLS" ]; then set -- "$@" --disallowedTools "$DISALLOWED_TOOLS"; fi
@@ -89,6 +90,7 @@ dry-run)
     DRY=1 claude_command
     ;;
 run)
+    rm -f "$STATE_DIR/current-report"   # so a failure before the new report exists doesn't send an old one
     mkdir -p "$STATE_DIR/reports" || die "can't create $STATE_DIR"
     REPORT=$STATE_DIR/reports/$STAMP.md
     : > "$REPORT"

@@ -155,6 +155,18 @@ class LocalTemplateScriptTest(unittest.TestCase):
         self.assertFalse(self.hooks.exists())
         self.assertEqual(self.fire("bogus").returncode, 2)
 
+    def test_missing_claude_fails_with_a_hint(self):
+        result = self.fire("run", CLAUDE=str(self.tmp / "no-claude"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("set PATH or CLAUDE", result.stderr)
+        self.assertEqual(self.fire("dry-run", CLAUDE=str(self.tmp / "no-claude")).returncode, 1)
+
+    def test_shipped_env_file_is_valid_sh(self):
+        env = LOCAL / "backlog-run.env"
+        result = subprocess.run(["sh", "-uc", '. "$1" && echo "$RUN_ARGS"', "sh", str(env)],
+                                capture_output=True, text=True, env=dict(os.environ, HOME=str(self.tmp)))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "--max 3\n", ""))
+
     def test_local_mode_commits_survive_the_next_reset(self):
         self.assertEqual(self.fire("run", FAKE_COMMIT="1").returncode, 0)
         made = self.git("-C", str(self.work), "rev-parse", "HEAD").strip()

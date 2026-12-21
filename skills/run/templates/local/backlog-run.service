@@ -34,7 +34,8 @@
 #      loginctl enable-linger "$USER"                    # so the timer fires while you're logged out
 #
 # Roll back: systemctl --user disable --now backlog-run.timer, delete the three unit files from
-# ~/.config/systemd/user/, then systemctl --user daemon-reload. Nothing else is installed.
+# ~/.config/systemd/user/, then systemctl --user daemon-reload. The rest is ~/.config/backlog-run/ and the
+# reports in ~/.local/state/backlog-run/; delete them when you no longer need them.
 #
 # Outcomes: the unit succeeds when the run ends normally (issues done or stopped, or nothing ready) and
 # fails on a setup error, a claude failure, an empty report, FAIL_PATTERN, or TimeoutStartSec; a failure
