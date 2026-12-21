@@ -4,8 +4,9 @@ scheduler that started it) can see it.
 
   backlog.py ledger start                      record that a run began; prints its id ($SB_RUN_ID if set)
   backlog.py ledger issue N RESULT             record an issue's progress in the current run: started,
-                                               candidate, done, stopped or failed (--ref, --reason); or
-                                               held: put on hold without an attempt (not counted as one)
+                                               candidate, done, reviewed, stopped or failed (--ref,
+                                               --reason); or held: put on hold without an attempt (not
+                                               counted as one)
   backlog.py ledger end OUTCOME                record how the run ended and print its `RUN:` summary line
   backlog.py ledger status [--json]            per issue: last result, failures in a row, interrupted, retry
   backlog.py ledger outcome [--run ID]         print a run's `RUN:` line and exit with its outcome's code
@@ -14,15 +15,19 @@ Outcomes and the exit code `outcome` gives each (0 and 3 are success for a sched
 
   worked         0  at least one issue was attempted and the run ended normally (a limit, nothing left)
   nothing-ready  3  no issue was ready, so nothing was attempted
-  failed         4  the run stopped on failures: two `failed` in a row, or the checks went red after a `done`
+  failed         4  the run stopped on failures: two `failed` in a row, or the checks went red after an
+                    issue passed review
   baseline-red   5  the repo's checks were already failing before the first issue
-  setup-error    6  the run's setup is broken (a dirty tree, a denied tool, a refused push, no `--label` where
-                    one is needed); also when `outcome --run ID` finds no such run (it never started)
+  setup-error    6  the run's setup is broken (a dirty tree, a tool it needs missing or denied, a refused
+                    push, no `--label` where one is needed); also when `outcome --run ID` finds no such
+                    run (it never started)
   interrupted    7  the run started but never ended: killed by a budget, a timeout or a crash (derived; never
                     passed to `end`)
 
-An issue's `failed_streak` counts the runs in a row, most recent last, whose final result for it was
-`failed` or that were interrupted while it was in progress; `done`, `stopped` or `held` resets it. `status`
+An issue's final result in a run is `done`, `reviewed` (passed review; the repo's closure policy leaves it
+open), `stopped`, `failed` or `held`. Its `failed_streak` counts the runs in a row, most recent last, whose
+final result for it was `failed` or that were interrupted while it was in progress; any other final result
+resets it. `status`
 reports `retry: false` once the streak reaches --fail-limit (default 2).
 
 The ledger is a JSON Lines file, one record per line. It lives at --ledger, else $SB_RUN_LEDGER, else
@@ -49,9 +54,9 @@ VERSION = 1
 
 OUTCOMES = {"worked": 0, "nothing-ready": 3, "failed": 4, "baseline-red": 5, "setup-error": 6,
             "interrupted": 7}
-RESULTS = ("started", "candidate", "done", "stopped", "failed", "held")
-FINAL = ("done", "stopped", "failed", "held")
-COUNTS = ("attempted", "done", "stopped", "failed", "unfinished", "held")
+RESULTS = ("started", "candidate", "done", "reviewed", "stopped", "failed", "held")
+FINAL = ("done", "reviewed", "stopped", "failed", "held")
+COUNTS = ("attempted", "done", "reviewed", "stopped", "failed", "unfinished", "held")
 DEFAULT_FAIL_LIMIT = 2
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,99}$")
 ISSUE_RE = re.compile(r"^#?0*(\d+)$")
@@ -154,11 +159,11 @@ class Run:
         self.id = run_id
         self.started = started
         self.end = None
-        self.issues = {}  # issue -> last record for it in this run, in first-seen order
+        self.issues = {}  # issue -> last record for it in this run, the most recently recorded last
 
     def final(self, issue):
-        """This run's final state for an issue: done, stopped, failed, held, or `unfinished` (it was
-        started and never got a final result)."""
+        """This run's final state for an issue: one of FINAL, or `unfinished` (it was started and never got
+        a final result)."""
         result = self.issues[issue]["result"]
         return result if result in FINAL else "unfinished"
 
@@ -234,7 +239,7 @@ def issue_status(all_runs, fail_limit):
             entry["runs"] += 1
             if final in ("failed", "interrupted"):
                 entry["failed_streak"] += 1
-            elif final in ("done", "stopped", "held"):
+            elif final in FINAL:
                 entry["failed_streak"] = 0
             entry.update(last="in-progress" if in_progress else final, at=rec.get("at"), run=run.id,
                          ref=rec.get("ref"), reason=rec.get("reason"), interrupted=final == "interrupted")

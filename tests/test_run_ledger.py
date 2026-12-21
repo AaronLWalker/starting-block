@@ -91,8 +91,8 @@ class LedgerTest(unittest.TestCase):
         self.ledger("issue", "5", "stopped", "--reason", "needs the account holder")
         code, out, _ = self.ledger("end", "worked", "--reason", "limit of 2 reached")
         self.assertEqual(code, 0)
-        line = ("RUN: worked | attempted=2 done=1 stopped=1 failed=0 unfinished=0 held=0 | run={} | "
-                "limit of 2 reached".format(run_id))
+        line = ("RUN: worked | attempted=2 done=1 reviewed=0 stopped=1 failed=0 unfinished=0 held=0 "
+                "| run={} | limit of 2 reached".format(run_id))
         self.assertEqual(out.strip(), line)
         code, out, _ = self.ledger("outcome")
         self.assertEqual((code, out.strip()), (0, line))
@@ -116,7 +116,8 @@ class LedgerTest(unittest.TestCase):
         self.ledger("issue", "4", "started")
         code, out, _ = self.ledger("outcome")
         self.assertEqual(code, 7)
-        self.assertIn("RUN: interrupted | attempted=1 done=0 stopped=0 failed=0 unfinished=1 held=0", out)
+        self.assertIn("RUN: interrupted | attempted=1 done=0 reviewed=0 stopped=0 failed=0 unfinished=1 "
+                      "held=0", out)
         self.assertRegex(self.fails("end", "interrupted"), r"invalid choice: .?interrupted")  # derived, never recorded
 
     def test_no_run_is_a_setup_error(self):
@@ -193,7 +194,19 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual((s["last"], s["failed_streak"], s["retry"]), ("held", 0, True))
         code, out, _ = self.ledger("end", "nothing-ready")  # a hold alone isn't an attempt
         self.assertEqual(code, 0)
-        self.assertIn("attempted=0 done=0 stopped=0 failed=0 unfinished=0 held=1", out)
+        self.assertIn("attempted=0 done=0 reviewed=0 stopped=0 failed=0 unfinished=0 held=1", out)
+
+    def test_reviewed_is_a_final_result_that_resets_the_streak(self):
+        # `reviewed`: passed review, left open by the closure policy (awaiting a deployment or a person).
+        self.run_once(("7", "failed"))
+        self.start()
+        self.ledger("issue", "7", "started")
+        self.ledger("issue", "7", "reviewed", "--ref", "abc123", "--reason", "published, awaiting deploy")
+        code, out, _ = self.ledger("end", "worked")
+        self.assertIn("attempted=1 done=0 reviewed=1 stopped=0 failed=0 unfinished=0 held=0", out)
+        s = self.status()["7"]
+        self.assertEqual((s["last"], s["failed_streak"], s["retry"], s["ref"]),
+                         ("reviewed", 0, True, "abc123"))
 
     def test_done_or_stopped_resets_the_streak(self):
         self.run_once(("7", "failed"))

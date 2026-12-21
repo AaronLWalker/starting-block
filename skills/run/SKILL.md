@@ -73,8 +73,8 @@ what passes review, and reports.
      from the original start. Blocked again: undo the issue's commits (`git reset --keep <start>`; PR mode:
      switch back and delete the local branch), then hold the issue with the findings as the reason, as
      execute's "When you stop" says. The result is `stopped`.
-4. **Read the result** and record it: `sb-backlog ledger issue <N> done|stopped|failed --ref <commit, PR
-   URL or -> --reason "<one line>"`.
+4. **Read the result** and record it as it is: `sb-backlog ledger issue <N> <result> --ref <commit, PR URL
+   or -> --reason "<one line>"`.
    - `done`: note the commit or PR. In local mode, run the repo's checks again; if they fail, stop the run.
    - `stopped`: the issue is now on hold with its reason (execute did that; check, and add the hold if it
      didn't). Carry on.
@@ -107,9 +107,9 @@ Exactly one per run, the first that applies:
 
 | Outcome | When | `ledger outcome` exits |
 |---|---|---|
-| `setup-error` | Setup is broken: a dirty tree at the start, no `--label` where one is needed, a bad `--report-file`, or, during an issue, a tool or command denied or a push or PR refused | 6 |
+| `setup-error` | Setup is broken: a dirty tree at the start, no `--label` where one is needed, a bad `--report-file`, a tool the run needs missing or denied, or, during an issue, a command denied or a push or PR refused | 6 |
 | `baseline-red` | The repo's checks failed before the first issue | 5 |
-| `failed` | Stopped after two `failed` in a row, or the checks went red after a `done` | 4 |
+| `failed` | Stopped after two `failed` in a row, or the checks went red after an issue passed review | 4 |
 | `nothing-ready` | No issue was attempted because none was ready | 3 |
 | `worked` | At least one issue was attempted and the run reached `--max` or ran out of ready issues | 0 |
 
