@@ -180,8 +180,9 @@ python scripts/secret_scan.py --history    # fail if anything looks like a commi
 ```
 
 `sb-backlog install-hook --with-secret-scan` does the copying for you and adds both checks to a
-`.githooks/pre-commit` hook (it keeps anything already there). A CI step, after checking out with
-`fetch-depth: 0`:
+`.githooks/pre-commit` hook (it keeps anything already there). Enabling it with `git config core.hooksPath
+.githooks` stops git running a clone's own `.git/hooks/pre-commit`; `--chain-existing` has the new hook run
+it. A CI step, after checking out with `fetch-depth: 0`:
 
 ```yaml
 - run: python scripts/backlog.py check && python scripts/secret_scan.py --history

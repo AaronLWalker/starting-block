@@ -22,8 +22,8 @@ They map onto the file format like this:
 
   priority   a label P1, P2 or P3 (also "priority: P1", "priority/p1"), else a "Priority: P1" line in the body
   runs_on    a label "runs-on:<place>" (any case), one per place
-  hold       "on-hold label" when the issue has an "on-hold" label, else null
-  area       every other label, minus an "area:" prefix
+  hold       "on-hold label" when the issue has an "on-hold" label (or "On hold", "on_hold"), else null
+  area       every other label, minus an "area:" prefix, except the --label one
   owner      the first assignee
   depends    "Depends on #12" or "Blocked by #12, #14" lines in the body
   sections   `## ` headings in the body: Done when, Needs <someone> (a checklist), and so on
@@ -145,7 +145,7 @@ def normalize(raw, reachable=("repo",)):
             elif place:
                 if place.group(1).strip() not in runs_on:
                     runs_on.append(place.group(1).strip())
-            elif name.strip().lower() == HOLD_LABEL:
+            elif re.sub(r"[\s_]+", "-", name.strip().lower()) == HOLD_LABEL:  # on-hold, On hold, on_hold
                 hold = "on-hold label"
             else:
                 areas.append(re.sub(r"(?i)^area\s*[:/]\s*", "", name.strip()))
@@ -205,6 +205,7 @@ def select(issues, status, label=None):
            and (not label or label.lower() in (l.lower() for l in i["labels"]))]
     if label:
         for i in sel:
+            i["area"] = [a for a in i["area"] if a.lower() != label.lower()]  # the trust label isn't an area
             if i["author_association"] not in TRUSTED:
                 i["untrusted"] = "opened by {} ({}), who can edit it after it's labelled".format(
                     i["author"] or "an unknown author", (i["author_association"] or "association unknown").lower())

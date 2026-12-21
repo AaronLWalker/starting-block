@@ -16,7 +16,8 @@
   scope-check N        fail if a change touches paths outside issue N's `## Scope` (--range A..B, else the
                        uncommitted changes; --body FILE checks against a Markdown body instead, e.g. GitHub's)
   install-hook         copy this script into the repo's scripts/ and run `check` from
-                       .githooks/pre-commit (--with-secret-scan adds secret_scan.py --staged)
+                       .githooks/pre-commit (--with-secret-scan adds secret_scan.py --staged; --chain-existing
+                       runs the clone's own .git/hooks/pre-commit, which core.hooksPath would skip)
   github list          the same listing from GitHub Issues instead (see backlog_github.py)
 
 Each issue is `NNN-short-slug.md` with a frontmatter block, one `key: value` per line
@@ -65,6 +66,7 @@ Standard library only. The backlog directory is --dir, else $BACKLOG_DIR, else
 
 import argparse
 import datetime as dt
+import difflib
 import fnmatch
 import json
 import os
@@ -72,6 +74,7 @@ import re
 import stat
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 try:
@@ -94,6 +97,7 @@ TABLE_HEAD = "| # | Priority | Issue |"
 TABLE_RULE = "|---|---|---|"
 OBSERVE_AFTER_RE = re.compile(r"(?i)\bafter\s+(\d{4}-\d{2}-\d{2})\b")
 PATHS_LINE_RE = re.compile(r"(?i)^\W*paths\W*:")
+ACTED_ON = ("Scope", "Observe", "Investigate", "Needs", "Resolution")  # sections the script reads, besides Done when
 HOOK_START = "# >>> starting-block backlog checks"
 HOOK_END = "# <<< starting-block backlog checks"
 
@@ -452,10 +456,21 @@ def require_dir(directory):
 
 
 def slugify(title, limit=6):
-    words = re.findall(r"[a-z0-9]+", re.sub(r"['\u2019]", "", title.lower()))
+    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii")  # Café -> Cafe
+    words = re.findall(r"[a-z0-9]+", re.sub(r"['\u2019]", "", ascii_title.lower()))
     stop = {"a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "is", "it", "its", "with"}
     kept = [w for w in words if w not in stop] or words
     return "-".join(kept[:limit]) or "issue"
+
+
+def title_key(title):
+    return " ".join(re.findall(r"\w+", (title or "").casefold()))
+
+
+def similar_titles(title, issues, cutoff=0.9):
+    """Issues whose title is the same as `title` or nearly so (case, punctuation and spacing aside)."""
+    key = title_key(title)
+    return [i for i in issues if i.title and difflib.SequenceMatcher(None, key, title_key(i.title)).ratio() >= cutoff]
 
 
 def next_number(issues):
@@ -665,6 +680,16 @@ def cmd_new(args):
     opened = check_date("--date", args.date) if args.date else today()
     issues, _ = load(d, config)
     num = next_number(issues)
+    numbers = {i.number for i in issues}
+    for dep in split_list(args.depends or ""):
+        if not dep.isdigit():
+            sys.exit("--depends `{}` isn't an issue number".format(dep))
+        if dep.zfill(3) not in numbers:
+            sys.exit("--depends {}: there's no issue {} in {}".format(dep, dep.zfill(3), d))
+    for other in similar_titles(args.title, issues):
+        print("warning: {} already has {} title: {}".format(
+            other.file, "this" if title_key(other.title) == title_key(args.title) else "a similar",
+            other.title), file=sys.stderr)
     path = d / "{}-{}.md".format(num, args.slug or slugify(args.title))
     area = "area: {}\n".format(args.area) if args.area else ""
     write_file(path, ISSUE_TEMPLATE.format(
@@ -692,7 +717,10 @@ def cmd_close(args):
     write_file(issue.path, text)
     issues, _ = load(d)
     write_index(d, issues)
-    print(issue.path)
+    print("Closed {}: {}".format(issue.number, issue.path))
+    if "## Resolution" not in text:
+        print("warning: issue {} has no `## Resolution`; add one saying what fixed it (the commit or pull request), "
+              "or `check` keeps warning".format(issue.number), file=sys.stderr)
     return 0
 
 
@@ -735,7 +763,7 @@ def cmd_hold(args):
         write_file(issue.path, text)
     issues, _ = load(d, config)
     write_index(d, issues)
-    print(issue.path)
+    print("Put {} on hold: {}".format(issue.number, issue.path))
     return 0
 
 
@@ -846,6 +874,8 @@ def check(directory, config=None):
                 errors.append("{}: `{}: {}` isn't YYYY-MM-DD".format(where, key, v))
         if not i.title:
             errors.append("{}: no `# Title` line after the frontmatter".format(where))
+        for heading, meant in misspelt_headings(i.sections, config["done_sections"]):
+            warnings.append("{}: `## {}` looks like a misspelt `## {}`, so it's ignored".format(where, heading, meant))
         if i.status == "closed":
             if not i.meta.get("closed"):
                 errors.append("{}: closed, but has no `closed:` date".format(where))
@@ -885,6 +915,20 @@ def check(directory, config=None):
                 detail.append("a title, priority or status differs from the files")
             errors.append("README.md index is out of date ({}); run `backlog.py index`".format("; ".join(detail)))
     return errors, warnings + repo_warnings(directory)
+
+
+def misspelt_headings(sections, done_sections):
+    """(heading, meant) for each heading that's close to, but isn't, a section the script acts on."""
+    known = list(done_sections) + list(ACTED_ON)
+    found = []
+    for heading in sections:
+        low = heading.lower()
+        if any(low.startswith(k.lower()) for k in known):
+            continue
+        close = difflib.get_close_matches(low, [k.lower() for k in known], n=1, cutoff=0.8)
+        if close:
+            found.append((heading, next(k for k in known if k.lower() == close[0])))
+    return found
 
 
 def hooks_path_is_ours(value, root):
@@ -1024,7 +1068,7 @@ def cmd_scope_check(args):
     return 0
 
 
-def hook_block(rel, secret_scan):
+def hook_block(rel, secret_scan, chain=False):
     """The pre-commit lines install-hook manages, between its two marker comments."""
     lines = [
         HOOK_START + " (written by `backlog.py install-hook`; re-run it to change them) >>>",
@@ -1043,6 +1087,14 @@ def hook_block(rel, secret_scan):
         "    fi",
         "fi",
     ]
+    if chain:
+        lines += [
+            "# Run this clone's own .git/hooks/pre-commit, which core.hooksPath .githooks would otherwise skip",
+            'LEGACY="$(git rev-parse --git-common-dir)/hooks/pre-commit"',
+            'if [ -x "$LEGACY" ] && [ -z "$SB_BACKLOG_CHAINED" ]; then',
+            '    SB_BACKLOG_CHAINED=1 "$LEGACY" || exit $?',
+            "fi",
+        ]
     if secret_scan:
         lines += [
             "if ! $PY scripts/secret_scan.py --staged; then",
@@ -1110,10 +1162,11 @@ def cmd_install_hook(args):
         copies.append((dest, text))
     hook = root / ".githooks" / "pre-commit"
     existing = hook.read_text(encoding="utf-8") if hook.exists() else None
-    new = merge_hook(existing, hook_block(rel, args.with_secret_scan))
+    block = hook_block(rel, args.with_secret_scan, args.chain_existing)
+    new = merge_hook(existing, block)
     if new is None:
         sys.exit(".githooks/pre-commit isn't a shell script, so install-hook can't extend it. Add these lines "
-                 "to it, or run them from it:\n" + "\n".join(hook_block(rel, args.with_secret_scan)))
+                 "to it, or run them from it:\n" + "\n".join(block))
     for dest, text in copies:
         dest.parent.mkdir(parents=True, exist_ok=True)
         write_file(dest, text)
@@ -1126,6 +1179,13 @@ def cmd_install_hook(args):
         print("{} .githooks/pre-commit".format("Updated" if existing else "Wrote"))
     os.chmod(str(hook), os.stat(str(hook)).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     hooks_path = git(["config", "--get", "core.hooksPath"], root)
+    common = git(["rev-parse", "--git-common-dir"], root)
+    legacy = (root / common / "hooks" / "pre-commit") if common else None
+    ours = hooks_path and hooks_path_is_ours(hooks_path, root)
+    if legacy and legacy.is_file() and not args.chain_existing and not ours:
+        print("This clone has its own {} hook; `git config core.hooksPath .githooks` stops git running it. "
+              "Re-run with --chain-existing to have .githooks/pre-commit run it first.".format(
+                  Path(os.path.relpath(str(legacy), str(root))).as_posix()))
     if not hooks_path:
         print("Enable it once per clone:  git config core.hooksPath .githooks")
     elif hooks_path_is_ours(hooks_path, root):
@@ -1210,7 +1270,11 @@ def main(argv=None):
     p = sub.add_parser("install-hook", help="run `check` from .githooks/pre-commit")
     p.add_argument("--with-secret-scan", action="store_true", help="also run secret_scan.py --staged")
     p.add_argument("--force", action="store_true", help="replace a different scripts/backlog.py or secret_scan.py")
+    p.add_argument("--chain-existing", action="store_true",
+                   help="have the hook run the clone's own .git/hooks/pre-commit, which core.hooksPath would skip")
 
+    for p in sub.choices.values():  # `list --dir issues` works as well as `--dir issues list`
+        p.add_argument("--dir", default=argparse.SUPPRESS, help="backlog directory (also accepted before the command)")
     args = ap.parse_args(argv)
     return {"init": cmd_init, "list": cmd_list, "next": cmd_next, "new": cmd_new, "close": cmd_close,
             "reopen": cmd_reopen, "hold": cmd_hold, "set": cmd_set, "index": cmd_index, "check": cmd_check,

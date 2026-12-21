@@ -43,8 +43,8 @@ tracked hook. Git runs hooks with its own `sh`, Git Bash's on Windows, so this w
 
 ```sh
 #!/bin/sh
-# .githooks/pre-commit: keep <output> in step with <sources>.
 # Enable once per clone:  git config core.hooksPath .githooks
+# >>> drift-guard: docs/api.md (keep it in step with src/routes.py and docs/endpoints.yaml) >>>
 for PY in python3 python "py -3"; do $PY -c "" >/dev/null 2>&1 && break; done  # Windows: skip the Store stub
 if git diff --cached --name-only | grep -qE '^(src/routes\.py|docs/endpoints\.yaml|docs/api\.md)$'; then
     if ! $PY scripts/check_docs.py check --offline; then
@@ -54,8 +54,14 @@ if git diff --cached --name-only | grep -qE '^(src/routes\.py|docs/endpoints\.ya
         exit 1
     fi
 fi
+# <<< drift-guard: docs/api.md <<<
 ```
 
+- Keep the lines between the two marker comments, as `sb-backlog install-hook` does with its own block. If
+  `.githooks/pre-commit` exists, add the block after its `#!` line, or replace the block with the same
+  marker, and leave every other line alone; never overwrite the file.
+- If the clone has its own `.git/hooks/pre-commit`, `core.hooksPath .githooks` stops git running it: say so,
+  and offer to call it from the new hook.
 - Run only when relevant paths are staged, offline, and fast.
 - Commit the hook as executable: `git add --chmod=+x .githooks/pre-commit` (plain `chmod` doesn't reach
   git on Windows).
