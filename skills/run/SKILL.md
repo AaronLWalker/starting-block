@@ -1,6 +1,6 @@
 ---
 name: run
-description: Work through the backlog unattended, one issue after another. Picks the next ready issue, has a fresh subagent execute it and two more review it, closes it, and repeats until nothing ready is left or a limit is hit (--max, default 5). Each issue costs about three subagent sessions (six when review blocks once); every fix is committed, and --pr pushes a branch and opens a pull request per issue. Starts only when you type /starting-block:run, never from conversation.
+description: Work through the backlog unattended, one issue after another. Picks the next ready issue, has a fresh subagent execute it and two more review it, closes it, and repeats until nothing ready is left or a limit is hit (--max, default 5). Each issue costs about three subagent sessions (six when review blocks once); every fix is committed, and --pr pushes a branch and opens a pull request per issue. Starts only when invoked by name (/starting-block:run; $run in Codex), never from conversation.
 disable-model-invocation: true
 argument-hint: "[--max N] [--pr] [--label NAME] [--area NAME] [--reachable PLACE]"
 ---

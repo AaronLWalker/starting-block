@@ -51,9 +51,9 @@ CLI logged in, or GitHub tools in Claude Code), and closes them through `Fixes #
    ready.
 
 Claude asks before running commands that change things outside the repo, and never pushes unless you ask.
-Only *execute* (and *run*, which uses it) commits on its own; the other skills leave their changes for you
-to review. A label, a plan or a passing review is never permission on its own: that comes from what you ask
-for.
+Of the backlog skills, only *execute* (and *run*, which uses it) commits on its own; the others leave their
+changes for you to review. *secrets-audit* and *drift-guard* commit the fixes they make. A label, a plan or
+a passing review is never permission on its own: that comes from what you ask for.
 
 ## Skills
 
@@ -196,7 +196,8 @@ export CLAUDE_PLUGIN_ROOT=~/starting-block   # the skills name bundled files fro
 export PATH="$CLAUDE_PLUGIN_ROOT/bin:$PATH"  # sb-backlog and sb-secret-scan
 ```
 
-Each skill's `agents/openai.yaml` carries a display name for Codex's skill list. The repo's own
+Each skill's `agents/openai.yaml` carries a display name for Codex's skill list; `run`'s also stops Codex
+starting it on its own, so start it by name (`$run`). The repo's own
 instructions can live in `AGENTS.md`; the skills read it first, and edit it rather than a `CLAUDE.md` that
 points at it.
 

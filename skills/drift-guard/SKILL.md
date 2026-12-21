@@ -1,6 +1,6 @@
 ---
 name: drift-guard
-description: Stop a generated or derived file from drifting out of sync with its source of truth, by adding a build step, a check that fails on any mismatch, and a pre-commit hook or CI job that runs the check. Adds and edits those files in the repo. Use for "keep this README table in sync with the config", "the API docs keep going stale against the routes", "add a check so this generated file can't drift".
+description: Stop a generated or derived file from drifting out of sync with its source of truth, by adding a build step, a check that fails on any mismatch, and a pre-commit hook or CI job that runs the check. Adds or edits those files in the repo and commits them. Use for "keep this README table in sync with the config", "the API docs keep going stale against the routes", "add a check so this generated file can't drift".
 argument-hint: "<what keeps drifting>"
 ---
 
