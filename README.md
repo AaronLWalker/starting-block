@@ -123,6 +123,13 @@ reach, `execute` records why on the issue and puts it on hold (`hold:` in the fi
 the next run skips it until someone clears the hold. Mark work that has to happen on a server or device
 with `runs-on: host` and runs skip it from the start.
 
+**It remembers earlier runs.** Each run records what it did in a ledger outside the checkout (in the clone's
+`.git/`, or `$SB_RUN_LEDGER`). An issue that failed in two runs in a row (`--fail-limit`) is put on hold
+rather than retried every night. `claude -p`'s exit code doesn't say how the run went, so a scheduler runs
+`sb-backlog ledger outcome` afterwards: it exits 0 (issues worked) or 3 (nothing ready) on success, and 4
+to 7 for a failed run, a red baseline, a setup error or a run that was killed (the `run` skill's
+"Outcomes").
+
 **Tell it how to check the repo** in `issues/.backlog.toml`, so it can tell a green tree from a red one:
 `checks = ["npm test", "npm run lint"]`. Unattended, it runs no command that changes a running system
 (`docker`, `systemctl`, `sudo`, deploys) unless the issue lists it under `## Allowed commands`.

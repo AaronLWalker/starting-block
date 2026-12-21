@@ -18,6 +18,8 @@
   install-hook         copy this script into the repo's scripts/ and run `check` from
                        .githooks/pre-commit (--with-secret-scan adds secret_scan.py --staged)
   github list          the same listing from GitHub Issues instead (see backlog_github.py)
+  ledger ...           the run ledger: what each unattended run did and how it ended, kept outside the
+                       checkout; `ledger outcome` exits with the run's outcome code (see run_ledger.py)
 
 Each issue is `NNN-short-slug.md` with a frontmatter block, one `key: value` per line
 (lists are comma-separated; YAML lists and indented lines are rejected):
@@ -1147,6 +1149,13 @@ def main(argv=None):
         except ImportError:
             sys.exit("`github` needs backlog_github.py next to backlog.py (it ships with the plugin).")
         return backlog_github.main(argv[1:])
+    if argv[:1] == ["ledger"]:  # what unattended runs did: see run_ledger.py
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        try:
+            import run_ledger
+        except ImportError:
+            sys.exit("`ledger` needs run_ledger.py next to backlog.py (it ships with the plugin).")
+        return run_ledger.main(argv[1:])
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--dir", help="backlog directory (default: $BACKLOG_DIR, else issues/ at the git root)")
     ap.add_argument("--version", action="version", version="backlog.py " + __version__)

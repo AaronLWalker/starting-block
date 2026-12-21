@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: run-holds-repeated-failures
+description: "Hold an issue the run ledger shows failing in the last two runs instead of retrying it; work the rest and record the outcome."
+tags: [run, needs-bash]
+context:
+  scaffold_script: scaffold.sh
