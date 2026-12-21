@@ -398,15 +398,15 @@ def in_ci():
     return bool(os.environ.get("CI"))
 
 
-def local_reachable(directory):
-    """The places this machine can work in: `reachable` from the untracked `.backlog.local.toml`, then
-    $BACKLOG_REACHABLE (comma-separated)."""
-    places = []
-    path = Path(directory) / LOCAL_CONFIG_FILE
-    if path.is_file():
-        if tomllib is None:
-            sys.exit("{} needs Python 3.11 or later (for tomllib); this is Python {}.{}. Use "
-                     "$BACKLOG_REACHABLE instead.".format(path, *sys.version_info[:2]))
+QUOTED_NAME = r"""(?:"[^"\\\n]*"|'[^'\n]*')"""  # a TOML string with no escapes (a place name has none)
+LOCAL_REACHABLE_RE = re.compile(  # `reachable = [...]` and nothing else, comments already removed
+    r"\A\s*reachable\s*=\s*\[\s*((?:{0}\s*,\s*)*(?:{0}\s*)?)\]\s*\Z".format(QUOTED_NAME))
+
+
+def read_local_file(path):
+    """The `reachable` list of `.backlog.local.toml`. It holds nothing else, so without tomllib (Python 3.9,
+    3.10) its one shape is read directly: `reachable = ["name", ...]` with `#` comments, on one or more lines."""
+    if tomllib is not None:
         try:
             with open(str(path), "rb") as f:
                 data = tomllib.load(f)
@@ -419,13 +419,33 @@ def local_reachable(directory):
         value = data.get("reachable", [])
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             sys.exit("{}: `reachable` must be a list of strings".format(path))
-        places += [v.strip() for v in value]
-    places += split_list(os.environ.get("BACKLOG_REACHABLE", ""))
-    bad = [v for v in places if not WORD_RE.match(v) or v == "all"]
-    if bad:
-        sys.exit("{} or $BACKLOG_REACHABLE: `{}` must be one word (letters, digits, `-`, `_`, `.`) other than "
-                 "`all`".format(path, bad[0]))
-    return tuple(places)
+        return value
+    try:
+        text = path.read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError as e:
+        sys.exit("{}: {}".format(path, e))
+    text = "\n".join(re.sub(r"#.*", "", line) for line in text.splitlines())  # a place name can't hold `#`
+    if not text.strip():
+        return []
+    m = LOCAL_REACHABLE_RE.match(text)
+    if not m:
+        sys.exit("{}: without tomllib (Python {}.{}) this file is read only as `reachable = [\"name\", ...]`; "
+                 "fix it, or set $BACKLOG_REACHABLE instead".format(path, *sys.version_info[:2]))
+    return [name[1:-1] for name in re.findall(QUOTED_NAME, m.group(1))]
+
+
+def local_reachable(directory):
+    """The places this machine can work in: `reachable` from the untracked `.backlog.local.toml`, then
+    $BACKLOG_REACHABLE (comma-separated)."""
+    path = Path(directory) / LOCAL_CONFIG_FILE
+    sources = [(path, [v.strip() for v in read_local_file(path)] if path.is_file() else []),
+               ("$BACKLOG_REACHABLE", split_list(os.environ.get("BACKLOG_REACHABLE", "")))]
+    for source, places in sources:
+        bad = [v for v in places if not WORD_RE.match(v) or v == "all"]
+        if bad:
+            sys.exit("{}: `{}` must be one word (letters, digits, `-`, `_`, `.`) other than `all`".format(
+                source, bad[0]))
+    return tuple(v for _, places in sources for v in places)
 
 
 def write_file(path, text):
@@ -957,7 +977,7 @@ def repo_warnings(directory):
         return []
     root = Path(top)
     warnings = []
-    if (root / ".githooks").is_dir() and not os.environ.get("CI"):
+    if (root / ".githooks").is_dir() and not in_ci():
         hooks_path = git(["config", "--get", "core.hooksPath"], root)
         if not hooks_path or not hooks_path_is_ours(hooks_path, root):
             warnings.append("hooks in .githooks/ aren't enabled in this clone: git config core.hooksPath .githooks")

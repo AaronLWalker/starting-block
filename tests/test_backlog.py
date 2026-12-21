@@ -422,6 +422,34 @@ class BacklogTest(unittest.TestCase):
             (self.dir / ".backlog.local.toml").write_text(text)
             self.assertIn(message, fails("--dir", str(self.dir), "list"), text)
 
+    def test_local_file_without_tomllib(self):
+        self.write("001-a.md", extra="runs-on: host\n")
+        self.write("002-b.md", extra="runs-on: gpu\n")
+        run("--dir", str(self.dir), "index")
+        local = self.dir / ".backlog.local.toml"
+        with mock.patch.object(backlog, "tomllib", None):  # Python 3.9 and 3.10
+            for text, ready in [
+                ('# this machine\nreachable = ["host"]  # the lab box\n', (True, False)),
+                ("\ufeffreachable = [\n  'host',\n  \"gpu\",\n]\r\n", (True, True)),
+                ("reachable = []\n", (False, False)),
+                ("# nothing yet\n", (False, False)),
+            ]:
+                local.write_text(text, encoding="utf-8")
+                data = self.listing()
+                self.assertEqual((data["001"]["ready"], data["002"]["ready"]), ready, text)
+            for text, message in [
+                ('reachable = ["host"]\nchecks = []\n', 'read only as `reachable = ["name", ...]`'),
+                ('reachable = "host"\n', "read only as"),
+                ('[local]\nreachable = ["host"]\n', "read only as"),
+                ('reachable = ["a host"]\n', "`a host` must be one word"),
+            ]:
+                local.write_text(text)
+                self.assertIn(message, fails("--dir", str(self.dir), "list"), text)
+            self.assertIn(".backlog.local.toml: ", fails("--dir", str(self.dir), "list"))
+            local.unlink()
+            os.environ["BACKLOG_REACHABLE"] = "gpu,all"
+            self.assertIn("$BACKLOG_REACHABLE: `all` must be one word", fails("--dir", str(self.dir), "list"))
+
     def test_init_gitignores_the_local_file(self):
         ignore = self.dir / ".gitignore"
         self.assertIn("/.backlog.local.toml\n", ignore.read_text())
@@ -818,7 +846,6 @@ class GitRepoTest(unittest.TestCase):
     def test_no_githooks_dir_no_warning(self):
         self.assertEqual(self.warnings(), [])
 
-    @unittest.skipIf(backlog.tomllib is None, "the local file needs tomllib (Python 3.11+)")
     def test_local_file_is_ignored_and_warned_about_once_committed(self):
         (self.dir / ".backlog.local.toml").write_text("reachable = []\n")
         out = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=self.root,
