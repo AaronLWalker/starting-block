@@ -755,6 +755,13 @@ class InstallHookTest(unittest.TestCase):
         text = self.hook.read_text()
         self.assertIn('LEGACY="$(git rev-parse --git-common-dir)/hooks/pre-commit"', text)
         self.assertEqual(text.count(backlog.HOOK_START), 1)
+        self.git("config", "core.hooksPath", ".githooks")
+        _, out = self.install()  # re-run without the flag: the chain goes, so say so again
+        self.assertIn("own .git/hooks/pre-commit hook, which git skips while core.hooksPath is .githooks", out)
+        self.assertNotIn("git-common-dir", self.hook.read_text())
+        self.git("config", "core.hooksPath", ".husky")
+        _, out = self.install()
+        self.assertNotIn("This clone has its own", out)  # git runs neither hook; that has its own message
 
     @unittest.skipIf(os.name == "nt", "the chained hook's executable bit is a POSIX matter")
     def test_chained_hook_runs_and_can_block_the_commit(self):

@@ -1179,13 +1179,18 @@ def cmd_install_hook(args):
         print("{} .githooks/pre-commit".format("Updated" if existing else "Wrote"))
     os.chmod(str(hook), os.stat(str(hook)).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     hooks_path = git(["config", "--get", "core.hooksPath"], root)
+    ours = bool(hooks_path) and hooks_path_is_ours(hooks_path, root)
     common = git(["rev-parse", "--git-common-dir"], root)
-    legacy = (root / common / "hooks" / "pre-commit") if common else None
-    ours = hooks_path and hooks_path_is_ours(hooks_path, root)
-    if legacy and legacy.is_file() and not args.chain_existing and not ours:
-        print("This clone has its own {} hook; `git config core.hooksPath .githooks` stops git running it. "
-              "Re-run with --chain-existing to have .githooks/pre-commit run it first.".format(
-                  Path(os.path.relpath(str(legacy), str(root))).as_posix()))
+    legacy = root / common / "hooks" / "pre-commit" if common else None
+    if (legacy and legacy.is_file() and not same_file(legacy, hook) and not args.chain_existing
+            and (ours or not hooks_path)):  # a hooksPath elsewhere gets its own message below
+        try:
+            shown = Path(os.path.relpath(str(legacy), str(root))).as_posix()
+        except ValueError:  # Windows: on another drive than the repo
+            shown = legacy.as_posix()
+        print("This clone has its own {} hook, which git {} while core.hooksPath is .githooks. Re-run with "
+              "--chain-existing to have .githooks/pre-commit run it too.".format(
+                  shown, "skips" if ours else "will skip"))
     if not hooks_path:
         print("Enable it once per clone:  git config core.hooksPath .githooks")
     elif hooks_path_is_ours(hooks_path, root):
