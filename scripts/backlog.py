@@ -1002,18 +1002,20 @@ def run_check(command, cwd, timeout):
 
 def kill_process_tree(proc):
     """Kill `proc`, started as the leader of its own process group, and everything it started."""
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL)
-    else:
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+        else:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+    finally:  # whatever stopped the tree kill, the check itself still goes
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
+            proc.kill()
         except OSError:
             pass
-    try:
-        proc.kill()
-    except OSError:
-        pass
 
 
 def changed_paths(root, rng):

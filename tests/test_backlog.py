@@ -556,8 +556,16 @@ class BacklogTest(unittest.TestCase):
 
     def test_run_check_kills_the_check_when_interrupted(self):
         # The check runs in its own process group, so a Ctrl-C at the terminal doesn't reach it.
+        # Only the check's own communicate is interrupted: on Windows the kill itself runs taskkill
+        # through subprocess.run, which calls communicate too.
+        original = subprocess.Popen.communicate
+        interrupted_once = []
+
         def interrupted(proc, *args, **kwargs):
-            raise KeyboardInterrupt
+            if not interrupted_once:
+                interrupted_once.append(proc)
+                raise KeyboardInterrupt
+            return original(proc, *args, **kwargs)
         with mock.patch.object(subprocess.Popen, "communicate", interrupted), \
                 mock.patch.object(backlog, "kill_process_tree", wraps=backlog.kill_process_tree) as kill:
             with self.assertRaises(KeyboardInterrupt):
