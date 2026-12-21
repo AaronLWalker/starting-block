@@ -52,13 +52,14 @@ review_model = "<model>"     # subagents that review a change (default: delegate
 
 Before starting a subagent, run `sb-backlog models`. It prints both as JSON; `null` means name no model.
 - Start every executing subagent on `delegate_model` and every reviewing one on `review_model` (in Claude
-  Code, the Agent tool's `model` parameter). With `null`, start it as you would without the setting.
+  Code, the Agent tool's `model` parameter, which takes `sonnet`, `opus` or `haiku`). With `null`, start it
+  as you would without the setting.
 - If your subagent tool can't start one on that model, don't start it on another: stop and say so (under
   `run`, the run's setup has failed).
 - A subagent ends its `RESULT:` or `REVIEW:` line with `model=<the model it ran on>`, as its own
   instructions name it (`unknown` if they don't). When a model was set and the line names another (an
   alias matches the full model names it stands for), don't act on the result: report the mismatch (under
-  `run`, the run's setup has failed).
+  `run`, the run's setup has failed). `unknown` isn't a mismatch: act on it, and say so in the report.
 
 ## Read the repo's rules first
 
