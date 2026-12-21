@@ -69,4 +69,5 @@ closes the issue with a comment citing the deployed revision and the checks (`af
 the user asked it to work or close that issue); otherwise report the evidence and leave it open.
 
 Already fixed, or a duplicate: comment with the evidence, then close it (`state_reason=completed` or
-`not_planned`), but only when the user asked you to work or groom that issue.
+`not_planned`), but only when the user asked you to work or groom that issue, and not under `close = never`
+(comment only).

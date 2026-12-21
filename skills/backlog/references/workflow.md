@@ -169,7 +169,8 @@ reports the new version, the live page shows the fix) closes `after-deploy` even
 
 - **execute** closes the issue it was asked to work, at the stage the closure policy sets ("Publishing and
   closing"), once every Done when check passes and `review` has passed the change (unless the user said to
-  skip review). If the problem turns out to be already fixed, it closes the issue with that evidence.
+  skip review). If the problem turns out to be already fixed, it closes the issue with that evidence, as
+  far as the closure policy allows (`never`: it reports the evidence instead).
 - **plan** and **refine** never close issues on their own. They propose closing (as done or as a
   duplicate) with the evidence, and close only if the user agrees or asked them to groom the backlog.
 - A closed issue that turns out not to be fixed is reopened with `sb-backlog reopen N`: it sets

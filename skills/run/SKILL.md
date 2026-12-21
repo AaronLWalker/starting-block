@@ -42,9 +42,9 @@ what passes review, and reports.
    - matches `--area`, if given;
    - in PR mode, has no branch `issue-NNN-*` on the remote yet (`git ls-remote --heads origin 'issue-NNN-*'`):
      an earlier run already has a PR or a hold open for it;
-   - in GitHub Issues with a deferred closure policy, isn't already referenced by a commit on this branch
-     (`git log --oneline -E --grep '#N([^0-9]|$)'`): that fix is awaiting deployment or a person's close
-     (a file backlog records this with a Needs checklist, so such issues aren't `ready`).
+   - in GitHub Issues with a deferred closure policy, has no `Refs #N` commit on this branch yet
+     (`git log --oneline -i -E --grep 'refs #N([^0-9]|$)'`): that fix is awaiting deployment or a
+     person's close (a file backlog records this with a Needs checklist, so such issues aren't `ready`).
 
    Order as `plan` does: P1 first; within a priority, issues that unblock others first. None left: report.
 2. **Execute it in a fresh subagent**, so each issue starts with a clean context. Give it: the issue

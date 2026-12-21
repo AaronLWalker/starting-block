@@ -27,8 +27,10 @@ Stop (see "When you stop") without starting, if:
 - it's on `hold` (someone has to clear the reason first);
 - it's too big for one session, review included (suggest `refine` to split it).
 
-If the problem is already gone, close the issue with that evidence instead; a commit or PR that only
-awaits the issue's closing stage (merge, push or deployment) isn't that evidence (workflow.md). If it has
+If the problem is already gone, close the issue with that evidence instead, as far as the closure policy
+lets you (under `never`, report the evidence and leave it open; under `after-deploy`, the evidence includes
+the deployment checks); a commit or PR that only awaits the issue's closing stage (merge, push or
+deployment) isn't that evidence (workflow.md). If it has
 an `## Observe` section, the fix has shipped: when it's due, do the passive check (workflow.md, "Waiting
 and investigating") and close with what you saw, or report that it isn't due yet. Don't change code for it.
 
