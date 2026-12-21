@@ -554,6 +554,18 @@ class BacklogTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(out.splitlines(), ["FAIL {} (timed out after 1s)".format(hung), "    started", "PASS " + ok])
 
+    def test_run_check_kills_the_check_when_interrupted(self):
+        # The check runs in its own process group, so a Ctrl-C at the terminal doesn't reach it.
+        def interrupted(proc, *args, **kwargs):
+            raise KeyboardInterrupt
+        with mock.patch.object(subprocess.Popen, "communicate", interrupted), \
+                mock.patch.object(backlog, "kill_process_tree", wraps=backlog.kill_process_tree) as kill:
+            with self.assertRaises(KeyboardInterrupt):
+                backlog.run_check(py("import time; time.sleep(60)"), self.dir, 30)
+        proc = kill.call_args[0][0]
+        self.assertIsNotNone(proc.wait(timeout=10))
+        proc.stdout.close()
+
     @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
     def test_check_timeout_config(self):
         self.assertEqual(backlog.load_config(self.dir)["check_timeout"], 600)

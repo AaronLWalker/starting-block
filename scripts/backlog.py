@@ -986,6 +986,22 @@ def run_check(command, cwd, timeout):
         return proc.returncode, output
     except subprocess.TimeoutExpired:
         pass
+    except BaseException:  # e.g. Ctrl-C, which no longer reaches the check in its own process group
+        kill_process_tree(proc)
+        raise
+    kill_process_tree(proc)
+    try:
+        output = proc.communicate(timeout=10)[0]
+    except subprocess.TimeoutExpired as e:  # something escaped the group and still holds the pipe
+        output = e.output or ""
+        if isinstance(output, bytes):
+            output = output.decode("utf-8", "replace")
+        proc.stdout.close()
+    return None, output
+
+
+def kill_process_tree(proc):
+    """Kill `proc`, started as the leader of its own process group, and everything it started."""
     if os.name == "nt":
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
@@ -998,14 +1014,6 @@ def run_check(command, cwd, timeout):
         proc.kill()
     except OSError:
         pass
-    try:
-        output = proc.communicate(timeout=10)[0]
-    except subprocess.TimeoutExpired as e:  # something escaped the group and still holds the pipe
-        output = e.output or ""
-        if isinstance(output, bytes):
-            output = output.decode("utf-8", "replace")
-        proc.stdout.close()
-    return None, output
 
 
 def changed_paths(root, rng):

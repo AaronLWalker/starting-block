@@ -86,8 +86,8 @@ shouldn't be done unattended by one that can. Mark such issues `runs-on: host` (
 skip them.
 
 - **On a schedule in GitHub Actions**: copy `${CLAUDE_PLUGIN_ROOT}/skills/run/templates/backlog-run.yml` to
-  `.github/workflows/` and follow the comments at its top (an API key secret, a pinned plugin version, and
-  a label for trust).
+  `.github/workflows/` and follow the comments at its top (an API key secret, branch protection on the
+  default branch, pinned versions, and a label for trust).
 - **From a terminal or cron**, in a dedicated clone or worktree, not on a production host:
   `claude -p "/starting-block:run --max 3" --permission-mode acceptEdits --allowedTools Bash Read Write
   Edit Glob Grep Skill Agent`. Narrower Bash rules work too, but every command `execute` needs (tests,

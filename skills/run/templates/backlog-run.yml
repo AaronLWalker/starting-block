@@ -18,10 +18,12 @@
 #    text from strangers is never acted on. Backlog in issues/ files: the label is ignored; those files
 #    arrive through reviewed commits.
 # 5. Allowed tools: as shipped the run may use any shell command, on a throwaway runner that holds only
-#    this repo's token. To narrow it, replace "Bash" with rules for the commands `execute` needs (git, gh,
-#    sb-backlog, your tests and build); a command no rule matches fails its issue with a permission denial:
-#      --allowedTools "Bash(git:*)" "Bash(gh:*)" "Bash(sb-backlog:*)" "Bash(python3 -m pytest:*)" \
-#                     "Read" "Write" "Edit" "Glob" "Grep" "Skill" "Agent" "TodoWrite"
+#    this repo's token. To narrow it, replace "Bash" with rules for the commands `execute` and `review`
+#    need (git, gh, sb-backlog, sb-secret-scan, your tests and build); a command no rule matches fails its
+#    issue with a permission denial:
+#      --allowedTools "Bash(git:*)" "Bash(gh:*)" "Bash(sb-backlog:*)" "Bash(sb-secret-scan:*)" \
+#                     "Bash(python3 -m pytest:*)" "Read" "Write" "Edit" "Glob" "Grep" "Skill" "Agent" \
+#                     "TodoWrite"
 # 6. Versions are pinned: Claude Code to CLAUDE_CODE_VERSION, the plugin to PLUGIN_REF (a release tag, or a
 #    commit SHA so the code can't change under the same name). Bump them deliberately.
 # 7. A runner can't reach your servers or devices. Issues that must happen there need `runs-on: host` (or a

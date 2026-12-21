@@ -45,7 +45,7 @@ lines.
 priorities = ["P0", "P1", "P2"]   # highest first (default P1, P2, P3)
 reachable = ["host"]               # places this repo's sessions can reach (default: only the repo)
 checks = ["python3 -m pytest -q", "python3 scripts/landing-page.py check --offline"]  # sb-backlog run-checks
-check_timeout = 900                # seconds each check may run before run-checks stops it as FAIL (default 600; 0 = no limit)
+check_timeout = 900                # seconds before run-checks stops a check as FAIL (default 600; 0 = none)
 ```
 
 It also takes `statuses` (must include `"open"` and `"closed"`) and `done_sections` (heading prefixes that
