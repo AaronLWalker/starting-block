@@ -48,8 +48,9 @@ checks = ["python3 -m pytest -q", "python3 scripts/landing-page.py check --offli
 ```
 
 It also takes `statuses` (must include `"open"` and `"closed"`) and `done_sections` (heading prefixes that
-count as Done when). Keys it leaves out keep their defaults. Keep it to `key = ["...", ...]` lists and `#`
-comments: on Python 3.9 and 3.10 the script reads only that, and says so for anything else.
+count as Done when). Keys it leaves out keep their defaults. Keep it to `key = ["...", ...]` lists,
+`key = "..."` strings and `#` comments: on Python 3.9 and 3.10 the script reads only that, and says so for
+anything else.
 
 ## Body
 

@@ -48,8 +48,8 @@ unticked Needs, no hold, no Observe or Investigate section, and every runs-on pl
 else, e.g. the host).
 
 An optional `.backlog.toml` in the backlog directory changes the vocabulary (read with tomllib; on
-Python 3.9 and 3.10, which lack it, a small reader takes just this shape: `key = ["...", ...]` lists and
-`#` comments):
+Python 3.9 and 3.10, which lack it, a small reader takes just this shape: `key = ["...", ...]` lists,
+`key = "..."` strings and `#` comments):
 
   statuses = ["open", "in-progress", "closed"]   # must include "open" and "closed"
   priorities = ["P0", "P1", "P2", "P3"]          # highest first
@@ -356,10 +356,10 @@ TOML_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
 TOML_ESCAPES = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", '"': '"', "\\": "\\"}
 
 
-def parse_toml_lists(text):
+def parse_simple_toml(text):
     """Read the TOML that `.backlog.toml` uses without tomllib (Python 3.9, 3.10): top-level
-    `key = ["...", '...']` lists of strings, over several lines if need be, and `#` comments.
-    Raises ValueError, naming the line, on anything else (tables, numbers, bare strings)."""
+    `key = "..."` strings and `key = ["...", '...']` lists of strings (over several lines if need be),
+    and `#` comments. Raises ValueError, naming the line, on anything else (tables, numbers, booleans)."""
     data, n = {}, len(text)
     pos = [0]
 
@@ -403,40 +403,25 @@ def parse_toml_lists(text):
             elif e in ("u", "U"):
                 width = 4 if e == "u" else 8
                 digits = peek(width)
-                try:
-                    if len(digits) != width or not all(d in "0123456789abcdefABCDEF" for d in digits):
-                        raise ValueError
-                    out.append(chr(int(digits, 16)))
-                except ValueError:
+                ok = len(digits) == width and all(d in "0123456789abcdefABCDEF" for d in digits)
+                code = int(digits, 16) if ok else -1
+                if not (0 <= code < 0xD800 or 0xDFFF < code <= 0x10FFFF):  # TOML wants a Unicode scalar value
                     fail("bad `\\{}` escape in a string".format(e))
+                out.append(chr(code))
                 pos[0] += width
             else:
                 fail("unknown escape `\\{}` in a string".format(e))
 
-    while True:
-        skip(True)
-        if pos[0] >= n:
-            return data
-        m = TOML_KEY_RE.match(text, pos[0])
-        if not m:
-            fail("expected `key = [...]`, found `{}`".format(text[pos[0]:].splitlines()[0].strip()))
-        key = m.group()
-        pos[0] = m.end()
-        skip(False)
-        if peek() != "=":
-            fail("expected `=` after `{}`".format(key))
-        pos[0] += 1
-        skip(False)
-        if peek() != "[":
-            fail("`{}` must be a list of quoted strings: `{} = [\"...\"]`".format(key, key))
-        pos[0] += 1
+    def string_list(key):
+        pos[0] += 1  # past the `[`
         values = []
         while True:
             skip(True)
             if pos[0] >= n:
                 fail("`{}`'s list is never closed with `]`".format(key))
             if peek() == "]":
-                break
+                pos[0] += 1
+                return values
             if peek() not in ('"', "'"):
                 fail("`{}` must hold only quoted strings".format(key))
             values.append(string())
@@ -445,13 +430,34 @@ def parse_toml_lists(text):
                 pos[0] += 1
             elif peek() != "]":
                 fail("expected `,` or `]` in `{}`".format(key))
+
+    while True:
+        skip(True)
+        if pos[0] >= n:
+            return data
+        m = TOML_KEY_RE.match(text, pos[0])
+        if not m:
+            fail("expected `key = ...`, found `{}`".format(text[pos[0]:].splitlines()[0].strip()))
+        key = m.group()
+        pos[0] = m.end()
+        skip(False)
+        if peek() != "=":
+            fail("expected `=` after `{}`".format(key))
         pos[0] += 1
+        skip(False)
+        if peek() in ('"', "'"):
+            value = string()
+        elif peek() == "[":
+            value = string_list(key)
+        else:
+            fail("`{}` must be a quoted string or a list of them: `{} = \"...\"` or `{} = [\"...\"]`".format(
+                key, key, key))
         if key in data:
             fail("`{}` is set twice".format(key))
-        data[key] = values
+        data[key] = value
         skip(False)
         if pos[0] < n and text[pos[0]] not in "\r\n":
-            fail("expected the end of the line after `{}`'s list".format(key))
+            fail("expected the end of the line after `{}`'s value".format(key))
 
 
 def load_config(directory):
@@ -462,10 +468,10 @@ def load_config(directory):
     if path.is_file():
         if tomllib is None:
             try:
-                data = parse_toml_lists(path.read_bytes().decode("utf-8-sig"))
+                data = parse_simple_toml(path.read_bytes().decode("utf-8-sig"))
             except (ValueError, UnicodeDecodeError) as e:
-                sys.exit("{}: {} (Python {}.{} has no tomllib, so only `key = [\"...\", ...]` lists of strings "
-                         "and `#` comments are read; Python 3.11+ reads any TOML)".format(
+                sys.exit("{}: {} (Python {}.{} has no tomllib, so only `key = \"...\"` strings, `key = [\"...\", ...]` "
+                         "lists of strings and `#` comments are read; Python 3.11+ reads any TOML)".format(
                              path, e, *sys.version_info[:2]))
         else:
             try:

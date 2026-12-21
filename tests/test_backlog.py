@@ -313,13 +313,19 @@ class BacklogTest(unittest.TestCase):
 
     def test_config_without_tomllib_rejects_other_toml(self):
         for text, message in [
-            ("[tool]\nchecks = []\n", "line 1: expected `key = [...]`, found `[tool]`"),
-            ('checks = "make test"\n', "line 1: `checks` must be a list of quoted strings"),
+            ("[tool]\nchecks = []\n", "line 1: expected `key = ...`, found `[tool]`"),
+            ('checks = "make test"\n', "`checks` must be a list of non-empty strings"),
+            ("checks = true\n", "line 1: `checks` must be a quoted string or a list of them"),
+            ('checks = "a\n', "line 1: a string isn't closed on its line"),
+            ('close = "after-deploy" x\n', "line 1: expected the end of the line after `close`'s value"),
             ("\nchecks = [1]\n", "line 2: `checks` must hold only quoted strings"),
             ('checks = ["a" "b"]\n', "expected `,` or `]` in `checks`"),
             ('checks = ["a\n', "line 1: a string isn't closed on its line"),
             ('checks = [\n"a",\n', "line 3: `checks`'s list is never closed"),
             ('checks = ["\\q"]\n', "unknown escape `\\q`"),
+            ('checks = ["\\uD800"]\n', "bad `\\u` escape"),
+            ('checks = ["\\U00110000"]\n', "bad `\\U` escape"),
+            ('checks = ["\\u12"]\n', "bad `\\u` escape"),
             ('checks = ["""a"""]\n', "multi-line strings aren't supported"),
             ('checks = [] x\n', "expected the end of the line"),
             ('checks = []\nchecks = []\n', "line 2: `checks` is set twice"),
@@ -336,6 +342,13 @@ class BacklogTest(unittest.TestCase):
         with mock.patch.object(backlog, "tomllib", None):
             self.assertIn("has no tomllib", fails("--dir", str(self.dir), "check"))
 
+    def test_simple_toml_reads_string_values(self):
+        text = 'close = "after-deploy"  # when to close\nreview_model = \'haiku\'\nchecks = ["a"]\n'
+        self.assertEqual(backlog.parse_simple_toml(text),
+                         {"close": "after-deploy", "review_model": "haiku", "checks": ["a"]})
+        with self.assertRaisesRegex(ValueError, "line 2: `close` is set twice"):
+            backlog.parse_simple_toml('close = "never"\nclose = ["never"]\n')
+
     @unittest.skipIf(backlog.tomllib is None, "compares with tomllib (Python 3.11+)")
     def test_config_reader_agrees_with_tomllib(self):
         for text in [
@@ -345,8 +358,10 @@ class BacklogTest(unittest.TestCase):
             'priorities = [\n  "P1", # first\n  "P2"\n  ,\n]\n',
             'statuses=["open","closed"]\ndone_sections = [ "Done" ]',
             'checks = ["\\u00e9\\U0001F600"]\n',
+            'close = "after-deploy"  # a string\nreview_model = \'haiku\'\nchecks = []\n',
+            'delegate_model = "C:\\\\m\\u00e9"\r\n',
         ]:
-            self.assertEqual(backlog.parse_toml_lists(text), backlog.tomllib.loads(text), text)
+            self.assertEqual(backlog.parse_simple_toml(text), backlog.tomllib.loads(text), text)
 
     def test_config_sets_statuses_priorities_and_done_sections(self):
         (self.dir / ".backlog.toml").write_text(
