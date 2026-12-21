@@ -43,6 +43,9 @@ one after the other yourself and say so.
 - Checks weakened: tests deleted or skipped, assertions loosened, a check dropped from CI or `.backlog.toml`.
 - Generated files edited by hand, docs the change made untrue, dependencies the issue didn't call for, a
   decision record contradicted.
+- Issue references in the candidate's commit messages (`git log <base>..<candidate>`) follow the closure
+  policy (`sb-backlog config close`; workflow.md, "Publishing and closing"): no closing keyword such as
+  `Fixes #N` when the issue's closure is deferred, and no `#N` at all for a file-backlog issue.
 - The repo's checks at the candidate (`sb-backlog run-checks`, or as workflow.md says).
 
 ## 3. Verdict

@@ -1,13 +1,13 @@
 ---
 name: execute
-description: Work one issue from the backlog (in-repo files or GitHub Issues) through to done. Confirms it's ready, makes the smallest change that meets its "Done when" within its Scope, verifies, commits, has the change reviewed independently, and closes the issue citing the commit or PR. Use for "work on issue 12", "fix the next backlog issue", "do the top P1 from issues/", "pick something off the backlog and do it".
+description: Work one issue from the backlog (in-repo files or GitHub Issues) through to done. Confirms it's ready, makes the smallest change that meets its "Done when" within its Scope, verifies, commits, has the change reviewed independently, and closes the issue citing the commit or PR (or after deployment, as the repo's closure policy says). Use for "work on issue 12", "fix the next backlog issue", "do the top P1 from issues/", "pick something off the backlog and do it".
 argument-hint: "<issue number | next>"
 ---
 
 # Execute an issue
 
 Read `${CLAUDE_PLUGIN_ROOT}/skills/backlog/references/workflow.md` first: it covers the repo's rules,
-scope, commits, and closing through a pull request.
+scope, commits, publishing, the closure policy, and closing through a pull request.
 
 ## 1. Pick it
 
@@ -27,21 +27,26 @@ Stop (see "When you stop") without starting, if:
 - it's on `hold` (someone has to clear the reason first);
 - it's too big for one session, review included (suggest `refine` to split it).
 
-If the problem is already gone, close the issue with that evidence instead. If it has an `## Observe`
-section, the fix has shipped: when it's due, do the passive check (workflow.md, "Waiting and
-investigating") and close with what you saw, or report that it isn't due yet. Don't change code for it.
+If the problem is already gone, close the issue with that evidence instead, as far as the closure policy
+lets you (under `never`, report the evidence and leave it open; under `after-deploy`, the evidence includes
+the deployment checks); a commit or PR that only awaits the issue's closing stage (merge, push or
+deployment) isn't that evidence (workflow.md). If it has
+an `## Observe` section, the fix has shipped: when it's due, do the passive check (workflow.md, "Waiting
+and investigating") and close with what you saw, or report that it isn't due yet. Don't change code for it.
 
 ## 3. Do it
 
 1. Follow the repo's rules and its protected list (workflow.md). A command that changes something outside
    the working tree (restart, deploy, migration, install, a write to shared storage or a remote) needs the
-   user's say-so for this issue, showing the exact command; the repo's docs showing it as an example
-   isn't enough. **Unattended** (under `run`, or no one to ask): never run such commands at all (`docker`,
-   `systemctl`, `sudo`, `kubectl`, deploy scripts, writes outside the repo) unless the issue has an
-   `## Allowed commands` section listing them; stop instead. Follow the repo's branch convention.
+   user's say-so for this issue, showing the exact command, or a standing grant of theirs that covers it
+   (workflow.md, "Publishing and closing"); the repo's docs showing it as an example isn't enough.
+   **Unattended** (under `run`, or no one to ask): never run such commands at all (`docker`, `systemctl`,
+   `sudo`, `kubectl`, deploy scripts, writes outside the repo) unless the issue has an
+   `## Allowed commands` section listing them; stop instead.
 2. Note the commit you start from (`git rev-parse HEAD`): the **start**. Review and undo use it.
    Asked for a pull request (or run in PR mode): first create `issue-NNN-<slug>` from the up-to-date
-   default branch; the start is its first commit.
+   default branch (always that name: workflow.md, "Teams and pull requests"); the start is the
+   default-branch commit it was created from, `git rev-parse HEAD` before your first commit.
 3. **Reproduce** the problem first: a failing test, the error, the wrong value. If it doesn't reproduce,
    stop: the issue needs refining.
 4. Make the **smallest change** that meets Done when, inside the issue's `## Scope` if it has one: only
@@ -58,7 +63,9 @@ investigating") and close with what you saw, or report that it isn't due yet. Do
    outside the issue, stop with the output.
 2. `sb-backlog scope-check NNN` (GitHub: `--body <file>`) must pass; exit 3 means there's no Scope.
 3. Commit the fix in the repo's style: the subject says what changed, the body says why and names the
-   issue. Don't close the issue yet: this commit is the **candidate**.
+   issue as workflow.md's "Publishing and closing" says (`Fixes #N` only for a GitHub issue that closes
+   after review; never `#N` for a file-backlog issue). Don't close the issue yet: this commit is the
+   **candidate**.
 
 ## 5. Review
 
@@ -66,7 +73,7 @@ The change is reviewed by a session that didn't write it, before the issue close
 Skip this only if the user said to.
 
 - **Under `run`** (it told you "review: by run"): end here with `RESULT: candidate`, the candidate's hash
-  and the start. `run` reviews it and closes the issue.
+  and the start. `run` reviews it and closes the issue as the closure policy says.
 - **With a subagent tool**: start two fresh subagents, each told to use the `starting-block:review` skill
   with the issue, the range `<start>..<candidate>`, and one pass: `--pass requirements` or
   `--pass standards`. Give them nothing else of yours: your account of the change is a claim for them to check.
@@ -79,13 +86,26 @@ finding needs more than the issue allows: stop, with the findings as the reason.
 
 ## 6. Close
 
-1. `sb-backlog close NNN --resolution "<what fixed it> (<hash>)"`; in a PR workflow, name the PR instead
-   (workflow.md). In GitHub Issues, put `Fixes #N` in the commit or PR instead (github.md). Mention any
-   follow-up issue, and keep the other records that track the issue in step (workflow.md, "Keep the records
-   in step"). Run `sb-backlog check`, then commit the issue file, the index and those records.
-2. In PR mode: push the branch and open the PR first (what changed, how it was verified, the review result,
-   `Fixes #N`), then close the file-backlog issue citing the PR number, commit, and push again.
-3. If you learned something the next person will need (a gotcha, a verify command), add it to the repo's
+First find when this issue closes: `sb-backlog config close` (`after-review` unless the repo set it), and
+`after-deploy` whenever its Done when needs a deployment (workflow.md, "Publishing and closing").
+
+1. **Publish** only what the user asked for or granted. In PR mode: push the branch and open the PR (what
+   changed, how it was verified, the review result, and the issue's reference: `Fixes #N` for a GitHub
+   issue closing after review, `Refs #N` when its closure is deferred, and for a file backlog the issue's
+   path, `issues/NNN-<slug>.md`, never `#NNN`).
+2. **`after-review`**: `sb-backlog close NNN --resolution "<what fixed it> (<hash>)"`; in a PR workflow,
+   name the PR instead (workflow.md). In GitHub Issues, the `Fixes #N` closes it on merge or push
+   (github.md). Mention any follow-up issue, and keep the other records that track the issue in step
+   (workflow.md, "Keep the records in step"). Run `sb-backlog check`, then commit the issue file, the index
+   and those records (PR mode: on the issue branch, then push again). The result is `done`.
+3. **`after-deploy`**: deploy only if the user asked for it or granted it (and, unattended, only with the
+   command in `## Allowed commands`), then run the deployment checks. Both pass: close as in 2, citing the
+   deployed revision and the checks' results (GitHub Issues: close it through the API with a closing
+   comment saying so); `done`. Not authorized, put off, or failed: don't close, record what's left
+   (workflow.md, "When closure is deferred"), commit that, and report the published revision and the
+   remaining step without redoing the work; `reviewed`.
+4. **`never`**: record what's left the same way and report the evidence; a person closes it. `reviewed`.
+5. If you learned something the next person will need (a gotcha, a verify command), add it to the repo's
    instructions file: see `${CLAUDE_PLUGIN_ROOT}/skills/execute/references/recording-facts.md`.
 
 ## When you stop
@@ -113,8 +133,10 @@ Whenever you stop without finishing:
 
 The issue, files changed, the checks and their results, the review result, the commits or PR, and anything
 left. End with one line the `run` skill can read:
-`RESULT: done|candidate|stopped|failed | <issue> | <commit hash or PR URL, or -> | <one-line reason>`
+`RESULT: done|candidate|reviewed|stopped|failed | <issue> | <commit hash or PR URL, or -> | <one-line reason>`
 
 `candidate` (only under `run`) means committed and verified, waiting for its review; put
-`start=<hash>` in the reason. `stopped` means the issue is now held for a reason of its own; `failed`
-means something outside the issue went wrong and the run's setup may need fixing.
+`start=<hash>` in the reason. `reviewed` means it passed review and the closure policy leaves it open; the
+reason names the stage reached and the step that remains (`published, awaiting deploy`, `closed by a
+person`). `stopped` means the issue is now held for a reason of its own; `failed` means something outside
+the issue went wrong and the run's setup may need fixing.

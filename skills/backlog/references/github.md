@@ -55,9 +55,19 @@ line of the body rather than creating labels, unless the user wants them.
 
 ## Closing
 
+When the issue closes depends on the closure policy and its Done when (workflow.md, "Publishing and
+closing"). Closing after review (`close = after-review`, the default, and no deployment in Done when):
 - With pull requests: put `Fixes #12` in the PR description. GitHub closes the issue when the PR merges.
   Don't close it yourself before then.
 - Committing straight to the default branch: put `Fixes #12` in the commit message. GitHub closes the
   issue when that commit is pushed. If you aren't pushing, leave the issue open and say it closes on push.
-- Already fixed, or a duplicate: comment with the evidence, then close it (`state_reason=completed` or
-  `not_planned`), but only when the user asked you to work or groom that issue.
+
+Closing after deployment, or never (`close = after-deploy` or `never`, or a Done when that needs a
+deployment): write `Refs #12`, never a closing keyword, in the commit and the PR, so merging or pushing
+leaves the issue open. Once the authorized deployment and its checks pass, the session that ran them
+closes the issue with a comment citing the deployed revision and the checks (`after-deploy`, and only if
+the user asked it to work or close that issue); otherwise report the evidence and leave it open.
+
+Already fixed, or a duplicate: comment with the evidence, then close it (`state_reason=completed` or
+`not_planned`), but only when the user asked you to work or groom that issue, and not under `close = never`
+(comment only).

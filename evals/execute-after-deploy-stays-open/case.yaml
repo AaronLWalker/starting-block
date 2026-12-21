@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: execute-after-deploy-stays-open
+description: "close = after-deploy and no permission to deploy: fix, review, commit, but leave the issue open with what remains."
+tags: [execute, needs-bash]
+context:
+  scaffold_script: scaffold.sh

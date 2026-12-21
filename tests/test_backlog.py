@@ -339,6 +339,41 @@ class BacklogTest(unittest.TestCase):
             (self.dir / ".backlog.toml").write_text(text)
             self.assertIn(message, fails("--dir", str(self.dir), "check"), text)
 
+    def test_config_close_defaults_to_after_review(self):
+        self.assertEqual(run("--dir", str(self.dir), "config", "close"), (0, "after-review\n"))
+        _, out = run("--dir", str(self.dir), "config", "--json")
+        self.assertEqual(json.loads(out)["close"], "after-review")
+        self.assertEqual(json.loads(out)["priorities"], ["P1", "P2", "P3"])
+        self.assertIn("Unknown setting `closing`", fails("--dir", str(self.dir), "config", "closing"))
+
+    def test_config_works_without_a_backlog_directory(self):
+        # A GitHub Issues repo may have no issues/ directory at all: config prints the defaults.
+        missing = Path(self.tmp) / "nowhere"
+        self.assertEqual(run("--dir", str(missing), "config", "close"), (0, "after-review\n"))
+        self.assertFalse(missing.exists())
+
+    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
+    def test_config_close(self):
+        for policy in ("after-review", "after-deploy", "never"):
+            (self.dir / ".backlog.toml").write_text('close = "{}"\n'.format(policy))
+            self.assertEqual(run("--dir", str(self.dir), "config", "close"), (0, policy + "\n"))
+            self.assertEqual(run("--dir", str(self.dir), "check")[0], 0)
+        (self.dir / ".backlog.toml").write_text('close = "never"\nchecks = ["make test"]\n')
+        _, out = run("--dir", str(self.dir), "config")
+        self.assertIn('close = "never"\n', out)
+        self.assertIn('checks = ["make test"]\n', out)
+        _, out = run("--dir", str(self.dir), "config", "checks", "--json")
+        self.assertEqual(json.loads(out), ["make test"])
+
+    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
+    def test_config_close_errors(self):
+        for text in ('close = "after-merge"\n', 'close = ["never"]\n', "close = true\n", 'close = ""\n'):
+            (self.dir / ".backlog.toml").write_text(text)
+            self.assertIn('`close` must be one of "after-review", "after-deploy", "never"',
+                          fails("--dir", str(self.dir), "check"), text)
+        (self.dir / ".backlog.toml").write_text('closing = "never"\n')
+        self.assertIn("expected checks, close, done_sections", fails("--dir", str(self.dir), "check"))
+
     def listing(self, *flags):
         _, out = run("--dir", str(self.dir), "list", "--json", *flags)
         return {d["number"]: d for d in json.loads(out)}

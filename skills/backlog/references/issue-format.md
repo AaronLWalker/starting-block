@@ -45,10 +45,12 @@ lines.
 priorities = ["P0", "P1", "P2"]   # highest first (default P1, P2, P3)
 reachable = ["host"]               # places this repo's sessions can reach (default: only the repo)
 checks = ["python3 -m pytest -q", "python3 scripts/landing-page.py check --offline"]  # sb-backlog run-checks
+close = "after-deploy"             # when agents close an issue: "after-review" (default), "after-deploy", "never"
 ```
 
 It also takes `statuses` (must include `"open"` and `"closed"`) and `done_sections` (heading prefixes that
-count as Done when). Keys it leaves out keep their defaults.
+count as Done when). Keys it leaves out keep their defaults; `sb-backlog config` prints the settings in
+effect. `close` is explained in workflow.md, "Publishing and closing".
 
 ## Body
 
