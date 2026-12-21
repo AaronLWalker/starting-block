@@ -596,6 +596,7 @@ class ScopeCheckTest(unittest.TestCase):
         self.assertIn("outside the Scope of Issue 001", out)
         self.assertIn("  setup.py", out)
 
+    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
     def test_rest_of_the_backlog_is_out_of_scope(self):
         self.put("src/a.py")
         run("--dir", str(self.dir), "close", "1", "--resolution", "done")  # own file + index: allowed
@@ -613,6 +614,7 @@ class ScopeCheckTest(unittest.TestCase):
         self.put("issues/003-new.md")  # a follow-up issue created mid-fix
         self.assertIn("  issues/003-new.md", self.scope("1")[1])
 
+    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
     def test_scope_can_name_backlog_files(self):
         (self.dir / "001-a.md").write_text(ISSUE.format(
             status="open", priority="P2", title="A", extra="",
