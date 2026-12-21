@@ -37,6 +37,7 @@ class NormalizeTest(unittest.TestCase):
 
     def test_not_ready_without_done_when(self):
         self.assertFalse(self.one(body="## Problem\nx\n")["ready"])
+        self.assertFalse(self.one(body="## Problem\nx\n\n## Done when\n\n- [ ]\n\n## Notes\ny\n")["ready"])
 
     def test_needs_checklist(self):
         todo = self.one(body=DONE + "\n## Needs the owner\n- [ ] Add the API key\n")
@@ -87,6 +88,8 @@ class NormalizeTest(unittest.TestCase):
         self.assertEqual((i["observe"], i["observe_due"], i["ready"]), ("2026-01-05", True, False))
         i = self.one(body=DONE + "\n## Observe\nCheck after 2999-01-01.\n")
         self.assertEqual((i["observe"], i["observe_due"]), ("2999-01-01", False))
+        i = self.one(body=DONE + "\n## Observe\nNo reports after 2026-01-05.\n", labels=["runs-on:lab-switch"])
+        self.assertEqual((i["unreachable"], i["observe_due"]), (["lab-switch"], False))
         i = self.one(body=DONE + "\n## Investigation\n- What changed?\n")
         self.assertEqual((i["investigate"], i["ready"]), (True, False))
         i = self.one(body=DONE + "\n## Scope\n- Paths: `src/a.py`, `tests/`\n")

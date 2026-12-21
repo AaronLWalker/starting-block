@@ -31,7 +31,8 @@ hold: 2026-10-25 needs the SMTP password   # optional; set by `sb-backlog hold` 
 ```
 
 One `key: value` per line. Lists are comma-separated on one line; `check` rejects YAML lists and indented
-lines.
+lines. Those are the keys; `check` warns on any other and `set` refuses it, so a typo isn't kept. Name a
+key of your own `x-something`.
 
 | Priority | Meaning |
 |---|---|
@@ -74,7 +75,12 @@ rights (`sudo`, a production console), their own devices, a machine or service t
 reach, or a decision that's theirs to make.
 
 `sb-backlog list --json` reports each section it acts on: `needs_human`, `investigate` (true or false),
-`observe` (the date, `""` without one, or `null` without the section), `observe_due`, and `scope` (the paths).
+`observe` (the date, `""` without one, or `null` without the section), `observe_due` (false while the issue's
+`runs-on` place is unreachable), and `scope` (the paths).
+
+An empty `## Done when` doesn't count: the issue isn't ready. `sb-backlog check` warns about that, about a
+`Paths:` line with no backticked paths (scope-check can't use it), and about an Observe section without a
+valid `after YYYY-MM-DD` (it counts as due now).
 
 ## Writing it
 

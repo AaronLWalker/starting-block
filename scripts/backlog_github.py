@@ -31,8 +31,8 @@ They map onto the file format like this:
   investigate  true with an `## Investigate` section (the cause isn't known yet)
   scope      backticked paths on the `Paths:` line of a `## Scope` section
 
-`unreachable` lists the runs_on places not reachable. An issue is `ready` when it's open, has a Done
-when, no open depends, no unticked Needs, no hold, no Observe or Investigate section, nothing
+`unreachable` lists the runs_on places not reachable. An issue is `ready` when it's open, has a non-empty
+Done when, no open depends, no unticked Needs, no hold, no Observe or Investigate section, nothing
 unreachable, and (with --label) a trusted author.
 
 Standard library only.
@@ -114,6 +114,11 @@ def scope_paths(lines):
     return paths
 
 
+def has_content(lines):
+    """True when a section's lines hold more than blanks and bare list markers (`-`, `- [ ]`)."""
+    return any(re.sub(r"^(?:[-*+]|\d+[.)])?\s*(?:\[[ xX]\])?", "", l.strip()).strip() for l in lines)
+
+
 def author_of(it):
     """(login, association) of an issue's author, from REST (user, author_association) or gh's GraphQL names."""
     user = it.get("user") or it.get("author") or {}
@@ -163,6 +168,7 @@ def normalize(raw, reachable=("repo",)):
         state = (it.get("state") or "").lower()
         observe = observe_after(section_lines(secs, "observe"))
         login, assoc = author_of(it)
+        unreachable = [r for r in runs_on if r.lower() not in have]
         issues.append({
             "number": "#{}".format(it["number"]),
             "file": it.get("html_url") or it.get("url") or "",
@@ -178,16 +184,17 @@ def normalize(raw, reachable=("repo",)):
             "sections": [name for name, _ in secs],
             "needs_human": unticked_needs(secs),
             "runs_on": runs_on,
-            "unreachable": [r for r in runs_on if r.lower() not in have],
+            "unreachable": unreachable,
             "hold": hold,
             "observe": observe,
-            "observe_due": observe is not None and (not observe or observe <= dt.date.today().isoformat()),
+            "observe_due": observe is not None and not unreachable
+                           and (not observe or observe <= dt.date.today().isoformat()),
             "investigate": section_lines(secs, "investigat") is not None,
             "scope": scope_paths(section_lines(secs, "scope")),
             "author": login or None,
             "author_association": assoc or None,
             "untrusted": None,
-            "_has_done_when": any(DONE_RE.match(name) for name, _ in secs),
+            "_has_done_when": any(DONE_RE.match(name) and has_content(lines) for name, lines in secs),
         })
     state = {i["number"]: i["status"] for i in issues}
     for i in issues:
