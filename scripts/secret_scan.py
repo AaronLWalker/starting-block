@@ -7,11 +7,13 @@
   secret_scan.py --staged            scan only what's staged (for a pre-commit hook)
   secret_scan.py --json              machine-readable findings
   secret_scan.py --baseline FILE     don't report the findings accepted in FILE
-  secret_scan.py --write-baseline FILE   write every current finding to FILE
+  secret_scan.py --write-baseline FILE   write every current finding to FILE (sensitive files only
+                                     with --include-sensitive)
   secret_scan.py --version           print the version
 
 Exits 1 when anything is found, 0 when clean or after --write-baseline.
 Matches are printed redacted. History is read from `git log` as it streams.
+redact_text() masks the same shapes in other text, such as a failing check's output.
 
 Suppress a false positive with `secret-scan: ignore` on the same line, or list
 path globs (one per line) in `.secretscanignore` at the repo root.
@@ -35,7 +37,9 @@ Baseline file (JSON, UTF-8), for findings you've checked and accepted:
 An entry suppresses a finding with the same where, rule and sha256; line and
 match are only for people reading the file. The value itself is never stored,
 but a hash of a short or guessable password can be brute-forced, so baseline
-only false positives and secrets that have been rotated. History findings name
+only false positives and secrets that have been rotated. --write-baseline refuses
+sensitive-file findings (a committed .env or key file should be untracked, not
+accepted) unless --include-sensitive is given. History findings name
 the commit by its first 12 hex digits. gitleaks redacts values before we see
 them, so its entries hash its fingerprint (`commit:file:rule:line`, file
 relative to the repo) instead, and a working-tree entry from gitleaks goes
@@ -78,14 +82,22 @@ RULES = [
     ("telegram-bot-token", re.compile(r"(?<![\w:-])(\d{8,10}:A[A-Za-z0-9_-]{34})(?![\w-])")),
     ("jwt", re.compile(r"\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})")),
     ("xml-api-key", re.compile(r"(?i)<(?:ApiKey|Password|Secret|Token)>([^<\s]{12,})</")),
+    # Caddy's `dns <provider> <token>` (often inside `tls {`); `{env.CF_API_TOKEN}` doesn't match.
+    ("dns-provider-token", re.compile(r"(?:^|\{)\s*dns\s+[a-z][a-z0-9_]*\s+([A-Za-z0-9_.:-]{20,})\s*(?:\}|$)")),
+    # Password hashes in config (Caddy basic_auth, qBittorrent, Django-style PBKDF2): crackable offline.
+    ("password-hash", re.compile(
+        r"(\$2[abxy]?\$\d\d\$[./A-Za-z0-9]{53}"
+        r"|\$argon2(?:id|i|d)\$(?:v=\d+\$)?m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]{8,}\$[A-Za-z0-9+/]{16,}"
+        r"|\bpbkdf2[_-]sha(?:1|256|512)\$\d+\$[A-Za-z0-9./+]{8,}\$[A-Za-z0-9./+=]{16,}"
+        r"|(?:(?<=Password_PBKDF2=)|(?<=Password_PBKDF2=\"))@ByteArray\([A-Za-z0-9+/=]{16,}:[A-Za-z0-9+/=]{40,}\))")),
     ("url-credentials", re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s:/@'\"]+:([^\s@/'\"]{6,})@[^\s'\"]+")),
     ("assignment", re.compile(
         r"(?i)\b[\w.-]*(?:api[_-]?key|apikey|secret|token|passw(?:or)?d|passwd|client[_-]?secret|auth[_-]?key)"
-        r"[\w.-]*['\"]?\s*[:=]\s*['\"]?([^\s'\"#,;}{)]{8,})")),
+        r"[\w.-]*['\"]?\s*(?:=>|[:=])\s*['\"]?([^\s'\"#,;}{)]{8,})")),
 ]
 
 PLACEHOLDER = re.compile(
-    r"(?i)^(?:\$\{?[\w:.-]+\}?|\{env:[^}]+\}|<[^>]*>|%\(?\w+\)?s?|\{\{.*\}\}|x{4,}|\*{4,}|\.{3,}"
+    r"(?i)^(?:\$\{?[\w:.-]+\}?|\{env[:.][^}]+\}|<[^>]*>|%\(?\w+\)?s?|\{\{.*\}\}|x{4,}|\*{4,}|\.{3,}"
     r"|changeme|change[_-]?me|example\w*|placeholder|redacted|dummy|sample|your[\w-]*|none|null|true|false"
     r"|password|secret|token|string|required|optional)$")
 
@@ -96,7 +108,7 @@ SERVICE_ACCOUNT_KEY = re.compile(r'"private_key"\s*:\s*"([^"]{100,})"')
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)")
 
 SENSITIVE_FILES = [".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa", "id_ed25519", "id_ecdsa",
-                   "*.kdbx", "credentials.json", "*.tfstate", ".netrc", ".pgpass", "wg*.conf"]
+                   "*.kdbx", "credentials.json", "*.tfstate", ".netrc", ".pgpass", "wg*.conf", "acme.json"]
 SAFE_FILES = [".env.example", ".env.sample", ".env.template", "*.pub"]
 SKIP_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".pdf", ".zip", ".gz", ".tgz", ".woff",
                  ".woff2", ".ttf", ".otf", ".mp3", ".mp4", ".mkv", ".lock", ".svg"}
@@ -166,6 +178,8 @@ def discord_token(value):
 
 CHECKS = {
     "assignment": looks_secret,
+    "dns-provider-token": lambda v: not PLACEHOLDER.match(v) and bool(re.search(r"\d", v)) and random_enough(v),
+    "password-hash": random_enough,
     "url-credentials": lambda v: not PLACEHOLDER.match(v),
     "azure-storage-key": random_enough,
     "npm-token": random_enough,
@@ -180,20 +194,100 @@ def redact(value):
     return value[:4] + "…" + "({} chars)".format(len(value)) if len(value) > 8 else "…"
 
 
+GENERIC = ("assignment", "env-password")
+
+
+def names_a_file(match):
+    """A key ending in file, path or dir whose value holds a slash (a `*_FILE` path, `password_file: ./pw.txt`) names where a secret is kept."""
+    key = match.string[match.start():match.start(1)].rstrip(" \t'\":=>")
+    return bool(re.search(r"(?i)(?:file|path|dir)$", key)) and bool(re.search(r"[/\\]", match.group(1)))
+
+
+def matches(line, checks=None, rules=None):
+    """(rule, value, start, end) for every match in line, in RULES order; a value an earlier rule
+    matched isn't repeated by a later one."""
+    checks = CHECKS if checks is None else checks
+    found, earlier = [], set()
+    for rule, rx in RULES if rules is None else rules:
+        check = checks.get(rule)
+        mine = []
+        for m in rx.finditer(line):
+            value = m.group(1) if m.groups() else m.group(0)
+            if value in earlier or (check and not check(value)) or (rule in GENERIC and names_a_file(m)):
+                continue
+            mine.append((rule, value) + (m.span(1) if m.groups() else m.span()))
+        found += mine
+        earlier.update(f[1] for f in mine)
+    return found
+
+
 def scan_line(line):
     if "secret-scan: ignore" in line:
         return []
     found = []
-    for rule, rx in RULES:
-        check = CHECKS.get(rule)
-        for m in rx.finditer(line):
-            value = m.group(1) if m.groups() else m.group(0)
-            if check and not check(value):
-                continue
-            found.append((rule, value))
-        if found and rule != "assignment":
+    for rule, value, _, _ in matches(line):
+        if found and found[-1][0] != rule and found[-1][0] not in GENERIC:
             break  # the specific rule wins; don't double-report as a generic assignment
+        found.append((rule, value))
     return found
+
+
+# Redacting output is wider than scanning files: a masked false positive costs nothing, so a short or
+# word-like value after a secret-looking key is masked too, and a private key is masked to the end of
+# its line (a JSON key file holds the whole key on that line). env-password masks a .env or compose
+# password, which people choose, so it needn't look random: an upper-case variable ending in PASSWORD,
+# PASSWD or _PASS at the start of the line (after `- `, `export` or a Dockerfile's `ENV`). Files aren't
+# scanned for it: dev defaults such as a CI service's `POSTGRES_PASSWORD: postgres` would block commits.
+REDACT_RULES = [
+    ("private-key", re.compile(r"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-*(.*)")),
+] + [(rule, rx) for rule, rx in RULES if rule not in ("private-key",) + GENERIC] + [
+    ("assignment", re.compile(dict(RULES)["assignment"].pattern.replace("{8,}", "{4,}"))),
+    ("env-password", re.compile(
+        r"^\s*(?:-\s+)?(?:export\s+|ENV\s+)?['\"]?(?:[A-Z0-9]+_)*(?:[A-Z0-9]*PASSWORD|[A-Z0-9]*PASSWD|PASS)['\"]?"
+        r"\s*[=:]\s*['\"]?([^\s'\"#]{4,})")),
+]
+PEM_END = re.compile(r"-----END (?:[A-Z]+ )?PRIVATE KEY")
+
+
+def plausible(value):
+    """A value worth masking: not a placeholder, code, a dotted name such as self.token, a bare number,
+    or the `secret-scan: ignore` marker."""
+    return not (PLACEHOLDER.match(value) or re.search(r"[(\[]", value) or value.isdigit() or value == "ignore"
+                or re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", value))
+
+
+REDACT_CHECKS = dict(CHECKS, **{"assignment": plausible, "env-password": plausible, "private-key": None})
+
+
+def mask(value):
+    """A long value keeps its first 4 characters (a token's prefix says what kind it is); a short one none."""
+    return value[:4] + "…({} chars)".format(len(value)) if len(value) >= 16 else "…"
+
+
+def redact_line(line):
+    spans = sorted((start, end) for _, _, start, end in matches(line, REDACT_CHECKS, REDACT_RULES) if end > start)
+    out, pos = [], 0
+    for start, end in spans:
+        if start < pos:
+            continue  # overlaps a value already masked
+        out += [line[pos:start], mask(line[start:end])]
+        pos = end
+    return "".join(out) + line[pos:]
+
+
+def redact_text(text):
+    """text with every secret-looking value masked, for printing output (e.g. a failing check's) that
+    may echo a config or environment. `secret-scan: ignore` doesn't apply here; the body lines of a
+    PEM private key are masked whole."""
+    lines, in_key = [], False
+    for line in text.splitlines():
+        if in_key:
+            in_key = not PEM_END.search(line)
+            lines.append(line if not in_key else "…")
+            continue
+        lines.append(redact_line(line))
+        in_key = bool(REDACT_RULES[0][1].search(line)) and not PEM_END.search(line)
+    return "\n".join(lines) + ("\n" if text.endswith(("\n", "\r")) and lines else "")
 
 
 def scan_document(lines):
@@ -416,6 +510,8 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--baseline", metavar="FILE", help="don't report findings listed in this baseline file")
     ap.add_argument("--write-baseline", metavar="FILE", help="write the current findings to FILE and exit 0")
+    ap.add_argument("--include-sensitive", action="store_true",
+                    help="let --write-baseline accept sensitive-file findings (.env, key files) too")
     ap.add_argument("--no-gitleaks", action="store_true", help="don't run gitleaks, even if it's installed")
     ap.add_argument("--version", action="version", version="secret_scan.py " + __version__)
     args = ap.parse_args(argv)
@@ -448,6 +544,13 @@ def main(argv=None):
         else:
             findings = merge(findings, extra)
     if args.write_baseline:
+        sensitive = [f for f in findings if f["rule"] == "sensitive-file"]
+        if sensitive and not args.include_sensitive:
+            for f in sensitive:
+                print("{}: sensitive-file: {}".format(f["where"], f["match"]), file=sys.stderr)
+            sys.exit("--write-baseline: not writing {}: {} file(s) above hold secrets by their name. Untrack them "
+                     "(git rm --cached, then .gitignore); pass --include-sensitive only if they hold no "
+                     "secrets, such as a test fixture.".format(args.write_baseline, len(sensitive)))
         write_baseline(args.write_baseline, findings)
         print("wrote {} finding(s) to {}".format(len(findings), args.write_baseline), file=sys.stderr)
         return 0

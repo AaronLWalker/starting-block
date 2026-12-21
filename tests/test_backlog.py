@@ -541,6 +541,33 @@ class BacklogTest(unittest.TestCase):
             self.assertEqual(run("--dir", str(self.dir), "run-checks")[0], 3)
 
     @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
+    def test_run_checks_masks_secrets(self):
+        # The check prints a compose-style password and a token; neither literal appears in this file.
+        bad = py("import sys; print('POSTGRES_' + 'PASSWORD: ' + 'hunt' + 'er22'); "
+                 "print('API_TOKEN=' + 'ghp_' + 'abcdefghijklmnopqrstuvwxyz' + 'ABCDEFGHIJ'); "
+                 "print('-----BEGIN ' + 'PRIVATE KEY-----'); print('MIIEvQIBADAN' + 'BgkqhkiG9w0BAQEF'); "
+                 "print('-----END ' + 'PRIVATE KEY-----'); print('ok line'); sys.exit(1)")
+        (self.dir / ".backlog.toml").write_text(toml_list("checks", [bad]))
+        secrets = ["hunt" + "er22", "abcdefghijklmnopqrstuvwxyz" + "ABCDEFGHIJ", "MIIEvQIBADAN" + "BgkqhkiG9w0BAQEF"]
+        code, out = run("--dir", str(self.dir), "run-checks")
+        self.assertEqual(code, 1)
+        for value in secrets:
+            self.assertNotIn(value, out)
+        self.assertIn("    POSTGRES_" + "PASSWORD: …", out)
+        self.assertIn("    ok line", out)
+        with mock.patch.object(backlog, "load_secret_scan", return_value=None):  # only backlog.py was copied
+            code, out = run("--dir", str(self.dir), "run-checks")
+        self.assertEqual(code, 1)
+        for value in secrets:
+            self.assertNotIn(value, out)
+        self.assertIn("    ok line", out)
+
+    def test_redact_output_without_the_scanner(self):
+        with mock.patch.object(backlog, "load_secret_scan", return_value=None):
+            self.assertEqual(backlog.redact_output("db_" + "password: " + "hunt" + "er2\nplain: words"),
+                             "db_" + "password: …\nplain: words")
+
+    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
     def test_run_checks_replaces_undecodable_output(self):
         bad = py("import sys; sys.stdout.buffer.write(bytes([255, 10])); sys.exit(1)")
         (self.dir / ".backlog.toml").write_text(toml_list("checks", [bad]))
@@ -611,6 +638,26 @@ class ScopeCheckTest(unittest.TestCase):
         self.assertEqual(self.scope("1", "--range", "HEAD~1")[0], 0)
         self.assertIn("couldn't list", fails("--dir", str(self.dir), "scope-check", "1", "--range", "nope..HEAD"))
 
+    def test_warns_about_changed_ignored_files(self):
+        self.put(".gitignore", ".env\n*.log\nbuild/\n")
+        self.put("old.log")
+        self.commit("ignore")
+        head = int(subprocess.run(["git", "log", "-1", "--format=%ct"], cwd=self.root, capture_output=True,
+                                  text=True).stdout)
+        os.utime(str(self.root / "old.log"), (head - 100, head - 100))
+        self.put(".env", "X=1\n")
+        self.put("build/out.bin")
+        os.utime(str(self.root / ".env"), (head + 10, head + 10))
+        self.put("src/a.py")
+        code, out = self.scope("1")
+        self.assertEqual(code, 0, out)  # a warning, not a failure
+        self.assertIn("warning: 1 ignored file(s) changed since the last commit", out)
+        self.assertIn("\n  .env\n", out)
+        self.assertNotIn("old.log", out)
+        self.assertNotIn("build", out)  # a wholly ignored directory is skipped
+        self.commit("in scope")
+        self.assertNotIn("ignored", self.scope("1", "--range", "HEAD")[1])
+
     def test_no_scope_and_body_file(self):
         with contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(self.scope("2")[0], 3)
@@ -660,7 +707,9 @@ class InstallHookTest(unittest.TestCase):
         self.assertIn('for PY in python3 python "py -3"; do $PY -c "" >/dev/null 2>&1 && break; done', text)
         self.assertIn("grep -q '^issues/'", text)
         self.assertIn("$PY scripts/backlog.py --dir issues check", text)
-        self.assertIn("$PY scripts/secret_scan.py --staged", text)
+        self.assertIn("$PY scripts/secret_scan.py --staged $SCAN_BASELINE", text)
+        self.assertIn('[ -f .secretscan-baseline.json ] && SCAN_BASELINE="--baseline .secretscan-baseline.json"',
+                      text)
         self.assertIn("git config core.hooksPath .githooks", out)
         if os.name != "nt":
             self.assertTrue(os.stat(str(self.hook)).st_mode & stat.S_IXUSR)
@@ -719,6 +768,26 @@ class InstallHookTest(unittest.TestCase):
         run("--dir", str(self.dir), "set", "1", "priority=P2")
         self.git("add", "-A")
         result = self.git("commit", "-qm", "fixed")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+    def test_secret_scan_hook_honours_a_baseline(self):
+        self.install("--with-secret-scan")
+        self.git("config", "core.hooksPath", ".githooks")
+        self.git("add", "-A")
+        self.assertEqual(self.git("commit", "-qm", "hook").returncode, 0)
+        # A fixture token, built from pieces so this file doesn't hold one.
+        (self.root / "fixture.txt").write_text("token: " + "ghp_" + "abcdefghijklmnopqrstuvwxyz" + "ABCDEFGHIJ\n")
+        self.git("add", "fixture.txt")
+        result = self.git("commit", "-qm", "fixture")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("github-token", result.stdout + result.stderr)
+        scan = subprocess.run([sys.executable, "scripts/secret_scan.py", "--no-gitleaks",
+                               "--write-baseline", ".secretscan-baseline.json"], cwd=self.root,
+                              capture_output=True, text=True)
+        self.assertEqual(scan.returncode, 0, scan.stderr)
+        self.git("add", "-A")
+        result = self.git("commit", "-qm", "fixture, accepted")  # the hook found the baseline written after it
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 

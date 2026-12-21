@@ -13,10 +13,13 @@
   index                rewrite the README's index table from the issue files
   check                fail if any issue file or the index is malformed or out of step
   run-checks           run the `checks` commands from .backlog.toml at the git root; exit 1 if any fail
+                       (a failing check's last lines are printed with secret-looking values masked)
   scope-check N        fail if a change touches paths outside issue N's `## Scope` (--range A..B, else the
-                       uncommitted changes; --body FILE checks against a Markdown body instead, e.g. GitHub's)
+                       uncommitted changes; --body FILE checks against a Markdown body instead, e.g. GitHub's);
+                       without --range it also warns about ignored files changed since the last commit
   install-hook         copy this script into the repo's scripts/ and run `check` from
-                       .githooks/pre-commit (--with-secret-scan adds secret_scan.py --staged)
+                       .githooks/pre-commit (--with-secret-scan adds secret_scan.py --staged, with
+                       --baseline .secretscan-baseline.json whenever that file exists)
   github list          the same listing from GitHub Issues instead (see backlog_github.py)
 
 Each issue is `NNN-short-slug.md` with a frontmatter block, one `key: value` per line
@@ -66,6 +69,7 @@ Standard library only. The backlog directory is --dir, else $BACKLOG_DIR, else
 import argparse
 import datetime as dt
 import fnmatch
+import importlib.util
 import json
 import os
 import re
@@ -96,6 +100,12 @@ OBSERVE_AFTER_RE = re.compile(r"(?i)\bafter\s+(\d{4}-\d{2}-\d{2})\b")
 PATHS_LINE_RE = re.compile(r"(?i)^\W*paths\W*:")
 HOOK_START = "# >>> starting-block backlog checks"
 HOOK_END = "# <<< starting-block backlog checks"
+SCAN_BASELINE = ".secretscan-baseline.json"  # the secrets-audit skill's name for it; the hook uses it if present
+# Used to mask a failing check's output when secret_scan.py isn't next to this script (a repo that copied
+# only backlog.py): the value after a secret-looking key, and a private key's header line onwards.
+FALLBACK_SECRET = re.compile(
+    r"(?i)(\b[\w.-]*(?:api[_-]?key|apikey|secret|token|passw(?:or)?d|passwd|_pass|auth[_-]?key)[\w.-]*['\"]?"
+    r"\s*(?:=>|[:=])\s*['\"]?)([^\s'\"#,;}{)]{4,})")
 
 README_TEMPLATE = """# Issues
 
@@ -935,6 +945,41 @@ def cmd_check(args):
     return 1 if errors or (args.strict and warnings) else 0
 
 
+_SECRET_SCAN = []
+
+
+def load_secret_scan():
+    """secret_scan.py from this script's own directory, or None if it isn't there or won't load."""
+    if not _SECRET_SCAN:
+        path = Path(__file__).resolve().parent / "secret_scan.py"
+        module = None
+        try:
+            spec = importlib.util.spec_from_file_location("starting_block_secret_scan", str(path))
+            if path.is_file() and spec and spec.loader:
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                if not hasattr(module, "redact_text"):
+                    module = None  # an older copy
+        except Exception:  # a broken copy mustn't stop run-checks
+            module = None
+        _SECRET_SCAN.append(module)
+    return _SECRET_SCAN[0]
+
+
+def redact_output(text):
+    """Mask secret-looking values in command output before it's printed (and pasted into notes or logs)."""
+    scanner = load_secret_scan()
+    if scanner:
+        return scanner.redact_text(text)
+    lines, in_key = [], False
+    for line in text.splitlines():
+        if in_key or re.search(r"-----BEGIN [A-Z ]*PRIVATE KEY", line):
+            in_key = not re.search(r"-----END [A-Z ]*PRIVATE KEY", line)
+            line = line.split("-----BEGIN")[0] + "…" if "-----BEGIN" in line else "…"
+        lines.append(FALLBACK_SECRET.sub(lambda m: m.group(1) + "…", line))
+    return "\n".join(lines)
+
+
 def cmd_run_checks(args):
     d = backlog_dir(args.dir)
     require_dir(d)
@@ -954,7 +999,7 @@ def cmd_run_checks(args):
         else:
             failed += 1
             print("FAIL {} (exit {})".format(command, result.returncode))
-            for line in (result.stdout or "").splitlines()[-20:]:
+            for line in redact_output(result.stdout or "").splitlines()[-20:]:
                 print("    " + line)
         sys.stdout.flush()
     return 1 if failed else 0
@@ -973,6 +1018,24 @@ def changed_paths(root, rng):
     if tracked is None or untracked is None:
         return None
     return sorted({p for p in (tracked + "\0" + untracked).split("\0") if p})
+
+
+def ignored_changes(root):
+    """Ignored files modified since HEAD was committed, such as a local .env a fix edited: scope-check
+    can't see them otherwise. A wholly ignored directory (node_modules/, __pycache__/) is skipped."""
+    since = git(["log", "-1", "--format=%ct"], root)
+    out = git(["-c", "core.quotepath=off", "status", "--ignored", "--porcelain", "-z"], root)
+    if not since or not since.isdigit() or out is None:
+        return []
+    changed = []
+    for entry in out.split("\0"):
+        if entry.startswith("!! ") and not entry.endswith("/"):
+            try:
+                if (root / entry[3:]).stat().st_mtime >= int(since):
+                    changed.append(entry[3:])
+            except OSError:
+                pass
+    return sorted(changed)
 
 
 def cmd_scope_check(args):
@@ -1014,6 +1077,14 @@ def cmd_scope_check(args):
     allowed = list(patterns) + ([rel + "/"] if rel else [])  # the backlog itself: closing, index
     outside = [p for p in paths if not in_scope(p, allowed)]
     what = args.range or "uncommitted changes"
+    hidden = [] if args.range else ignored_changes(root)
+    if hidden:
+        print("warning: {} ignored file(s) changed since the last commit; git doesn't list them as changes, "
+              "so check each was meant to change:".format(len(hidden)))
+        for p in hidden[:10]:
+            print("  " + p)
+        if len(hidden) > 10:
+            print("  ...and {} more".format(len(hidden) - 10))
     if outside:
         print("{} file(s) in {} are outside the Scope of {} ({}):".format(
             len(outside), what, name, ", ".join(patterns)))
@@ -1045,7 +1116,9 @@ def hook_block(rel, secret_scan):
     ]
     if secret_scan:
         lines += [
-            "if ! $PY scripts/secret_scan.py --staged; then",
+            "SCAN_BASELINE=",  # checked on every commit, so a baseline written later is picked up
+            "[ -f {0} ] && SCAN_BASELINE=\"--baseline {0}\"".format(SCAN_BASELINE),
+            "if ! $PY scripts/secret_scan.py --staged $SCAN_BASELINE; then",
             "    echo",
             '    echo "Unstage the secret above, or mark a false positive with: secret-scan: ignore"',
             '    echo "(To commit anyway: git commit --no-verify)"',
