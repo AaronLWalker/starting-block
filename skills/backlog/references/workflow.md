@@ -56,7 +56,8 @@ push to). A command the instructions show as an example is not permission to run
 
 **The repo's checks** are `sb-backlog run-checks` when `issues/.backlog.toml` lists `checks`. Otherwise
 find them in the instructions and CI config (tests, linters, generators' `check`), use only ones that work
-offline, and suggest adding them to `checks`.
+offline, and suggest adding them to `checks`. `run-checks` masks secret-looking values in a failing check's
+output; output from a check you run yourself isn't masked, so read it before quoting it in Progress or a PR.
 
 ## Where an issue can be worked
 

@@ -54,6 +54,16 @@ HF = "hf_" + letters("hf", 34)
 DISCORD = (base64.b64encode(b"1234567890" + b"12345678").decode() + "." + alnum("ts", 6) + "."
            + b64("discord", 32, urlsafe=True)[:38])
 TELEGRAM = "1234567" + "89:" + "A" + b64("tg", urlsafe=True)[:34]
+# Ops-config shapes, from pieces too.
+BCRYPT = "$2a$" + "14$" + alnum("bcrypt", 53)
+ARGON2 = "$argon2id$" + "v=19$m=65536,t=3,p=4$" + alnum("argon-salt", 22) + "$" + alnum("argon-hash", 43)
+DJANGO_PBKDF2 = "pbkdf2_" + "sha256$600000$" + alnum("dj-salt", 22) + "$" + b64("dj-hash", 32)
+QBT_PBKDF2 = "@Byte" + "Array(" + b64("qbt-salt", 16) + ":" + b64("qbt-hash") + ")"
+CF_TOKEN = alnum("cloudflare", 40)
+NEXTCLOUD = alnum("nextcloud", 48)
+CHOSEN = "hunt" + "er22"  # a person's password: low entropy, no structure
+RANDOM_PW = "Qm7x" + "Lp2vRt9kWz4n"  # a generated password: still reported, as an assignment
+PEM_BODY = b64("pem-body", 48)
 SERVICE_ACCOUNT = json.dumps({
     "type": "service_account",
     "project_id": "demo",
@@ -115,6 +125,54 @@ class ScanLineTest(unittest.TestCase):
         ]:
             self.assertEqual(self.rules(line), [], line)
 
+    def test_ops_config_shapes(self):
+        for line, rule, value in [
+            ("dns cloudflare " + CF_TOKEN, "dns-provider-token", CF_TOKEN),
+            ("    tls { dns cloudflare " + CF_TOKEN + " }", "dns-provider-token", CF_TOKEN),
+            ("    admin " + BCRYPT, "password-hash", BCRYPT),
+            ("auth: " + ARGON2, "password-hash", ARGON2),
+            ("HASH=" + DJANGO_PBKDF2, "password-hash", DJANGO_PBKDF2),
+            ("WebUI\\Password_" + 'PBKDF2="' + QBT_PBKDF2 + '"', "password-hash", QBT_PBKDF2),
+            ("WebUI\\Password_" + "PBKDF2=" + QBT_PBKDF2, "password-hash", QBT_PBKDF2),
+            ("  'secret' " + "=> '" + NEXTCLOUD + "',", "assignment", NEXTCLOUD),
+            ("      POSTGRES_" + "PASSWORD: " + RANDOM_PW, "assignment", RANDOM_PW),
+        ]:
+            self.assertEqual(secret_scan.scan_line(line), [(rule, value)], line)
+        self.assertTrue(secret_scan.sensitive_name("traefik/acme.json"))
+
+    def test_chosen_env_passwords_are_masked_in_output_but_not_reported(self):
+        # Dev defaults like a CI service's POSTGRES_PASSWORD: postgres are everywhere; reporting chosen
+        # passwords would block commits in most repos. Output masks them all the same.
+        for line in [
+            "POSTGRES_" + "PASSWORD=" + CHOSEN,
+            "      - POSTGRES_" + "PASSWORD=" + CHOSEN,
+            '      - "MYSQL_ROOT_' + "PASSWORD=" + CHOSEN + '"',
+            "      POSTGRES_" + "PASSWORD: " + CHOSEN,
+            "export SMTP_" + "PASSWD=" + CHOSEN,
+            "ENV QBT_" + "PASS=" + CHOSEN,
+            "      POSTGRES_" + "PASSWORD: " + "post" + "gres",
+        ]:
+            self.assertEqual(self.rules(line), [], line)
+            self.assertNotIn(line.split()[-1].split("=")[-1].strip('"'), secret_scan.redact_text(line), line)
+
+    def test_ops_config_lookalikes(self):
+        for line in [
+            "    dns cloudflare {env.CF_API_TOKEN}",
+            "dns resolution failed for the host",
+            "dns lookup " + "a" * 30,
+            "    admin $2a$" + "14$" + "a" * 53,
+            "POSTGRES_" + "PASSWORD_FILE=" + "/run/" + "secrets/db_password",
+            "      password_" + "file: ./secrets/db.txt",
+            "POSTGRES_" + "PASSWORD=${POSTGRES_PASSWORD}",
+            "POSTGRES_" + "PASSWORD: ${DB_PASS:-}",
+            "DB_" + "PASSWORD: !secret db_password",
+            "BYPASS=" + "enabled1",
+            "PASSWORD_" + "MIN_LENGTH=12",
+            "    PASSWORD " + "= os.environ['PASSWORD']",
+            "  'secret' " + "=> getenv('SECRET'),",
+        ]:
+            self.assertEqual(self.rules(line), [], line)
+
     def test_gcp_service_account_reported_once(self):
         found = secret_scan.scan_document(enumerate(SERVICE_ACCOUNT.splitlines(), 1))
         self.assertEqual([(n, rule) for n, rule, _ in found], [(5, "gcp-service-account")])
@@ -125,6 +183,47 @@ class ScanLineTest(unittest.TestCase):
         self.assertEqual([rule for _, rule, _ in found], ["private-key"])
         empty = json.dumps({"type": "service_account", "private_key": ""}, indent=2).splitlines()
         self.assertEqual(secret_scan.scan_document(enumerate(empty, 1)), [])
+
+
+class RedactTest(unittest.TestCase):
+    def test_masks_secrets_in_output(self):
+        text = "\n".join([
+            "services:",
+            "  db:",
+            "    environment:",
+            "      POSTGRES_" + "PASSWORD: " + CHOSEN,
+            "      POSTGRES_USER: app",
+            "      API_TOKEN: " + GH,
+            "db_" + "password = " + "hunt" + "er2",  # too short to scan for, still masked here
+            "-----BEGIN " + "PRIVATE KEY-----",
+            PEM_BODY,
+            PEM_BODY,
+            "-----END " + "PRIVATE KEY-----",
+            "after the key",
+            SERVICE_ACCOUNT.splitlines()[4],
+        ]) + "\n"
+        out = secret_scan.redact_text(text)
+        for value in (CHOSEN, GH, "hunt" + "er2", PEM_BODY, b64("key")):
+            self.assertNotIn(value, out)
+        lines = out.splitlines()
+        self.assertEqual(lines[3], "      POSTGRES_" + "PASSWORD: …")
+        self.assertEqual(lines[4], "      POSTGRES_USER: app")
+        self.assertEqual(lines[5], "      API_TOKEN: ghp_…(40 chars)")
+        self.assertEqual(lines[7:12], ["-----BEGIN " + "PRIVATE KEY-----", "…", "…",
+                                       "-----END " + "PRIVATE KEY-----", "after the key"])
+        self.assertTrue(out.endswith("\n"))
+
+    def test_leaves_ordinary_output_alone(self):
+        text = "\n".join([
+            "FAIL: test_x (tests.test_secret_scan.ScanLineTest)",
+            '  File "tests/test_secret_scan.py", line 12, in test_x',
+            "    token = self.token",
+            "password: changeme",
+            "Ran 5 tests, passed=120",
+            "token_count: 1234",
+            'x = 1  # secret-scan: ignore',
+        ])
+        self.assertEqual(secret_scan.redact_text(text), text)
 
 
 class VersionTest(unittest.TestCase):
@@ -248,6 +347,18 @@ class RepoScanTest(unittest.TestCase):
         baseline.write_text("not json")
         with self.assertRaises(SystemExit):
             self.scan("--baseline", str(baseline))
+
+    def test_write_baseline_refuses_sensitive_files(self):
+        self.commit({".env": "X=1\n", "app.py": "print('hi')\n"})
+        baseline = Path(self.tmp) / "baseline.json"
+        with self.assertRaises(SystemExit) as e:
+            self.scan("--write-baseline", str(baseline))
+        self.assertIn("--include-sensitive", str(e.exception.code))
+        self.assertIn(".env: sensitive-file", self.stderr.getvalue())
+        self.assertFalse(baseline.exists())
+        self.assertEqual(self.scan("--write-baseline", str(baseline), "--include-sensitive")[0], 0)
+        self.assertEqual([f["rule"] for f in json.loads(baseline.read_text())["findings"]], ["sensitive-file"])
+        self.assertEqual(self.scan("--baseline", str(baseline)), (0, []))
 
 
 class GitleaksTest(unittest.TestCase):

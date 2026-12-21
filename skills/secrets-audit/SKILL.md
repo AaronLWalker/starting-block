@@ -15,7 +15,7 @@ sb-secret-scan               # tracked files in the working tree
 sb-secret-scan --history     # also every line ever added, on every branch and tag
 sb-secret-scan --since main  # like --history, but only commits not on main
 sb-secret-scan --staged      # only what's staged (for a pre-commit hook)
-sb-secret-scan --history --write-baseline .secretscan-baseline.json   # accept today's findings
+sb-secret-scan --history --write-baseline .secretscan-baseline.json   # accept today's false positives
 sb-secret-scan --history --baseline .secretscan-baseline.json         # report only new ones
 ```
 
@@ -69,7 +69,9 @@ rewritten. That's destructive and changes every later commit hash, so **ask firs
 Offer a pre-commit check: `sb-backlog install-hook --with-secret-scan` copies the scanner into `scripts/`
 (so the hook doesn't depend on this plugin) and runs it on every commit. Without a backlog, copy
 `${CLAUDE_PLUGIN_ROOT}/scripts/secret_scan.py` into the repo and have the hook run
-`<python> scripts/secret_scan.py --staged`. Accept known false positives with `--write-baseline`.
+`<python> scripts/secret_scan.py --staged`. Accept known false positives with `--write-baseline` into
+`.secretscan-baseline.json` and commit it; the installed hook passes `--baseline` whenever that file exists.
+`--write-baseline` refuses sensitive files (a committed `.env` or key): untrack those instead.
 
 Report a table of findings (where, kind, real or false positive, what you did), then what's left for the
 owner: rotations, the history rewrite and force-push, anything you couldn't check.
