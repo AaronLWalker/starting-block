@@ -3,19 +3,30 @@
 #
 # Setup, once:
 # 1. Add a repository secret ANTHROPIC_API_KEY.
-# 2. Pull requests opened with the default GITHUB_TOKEN don't trigger your other workflows, so CI won't run
-#    on them. To get CI, add a secret BACKLOG_RUN_TOKEN: a fine-grained token (or GitHub App token) with
-#    Contents, Pull requests and Issues read/write on this repo. Without it, also turn on Settings →
+# 2. Protect the default branch with branch protection or a ruleset: require a pull request (and your CI)
+#    before merging, and don't let this job's token bypass it. Required. "Never push to the default branch,
+#    never merge" is an instruction to the model; the job holds a write token, so only the protection makes
+#    it a rule.
+# 3. Pull requests opened with the default GITHUB_TOKEN don't trigger your other workflows, so CI won't run
+#    on them. To get CI, add a secret BACKLOG_RUN_TOKEN with Contents, Pull requests and Issues read/write
+#    on this repo only. Prefer a GitHub App installation token (scoped to the repo, short-lived, and not
+#    tied to a person's account) to a fine-grained personal token. Without it, also turn on Settings →
 #    Actions → General → "Allow GitHub Actions to create and approve pull requests".
-# 3. Backlog in GitHub Issues: create a label (default `agent-ok`) and put it on the issues the run may
+# 4. Backlog in GitHub Issues: create a label (default `agent-ok`) and put it on the issues the run may
 #    work. Only people with triage rights can label, and the run also skips labelled issues whose author
 #    isn't an owner, member or collaborator (they could edit the text after it was labelled), so issue
 #    text from strangers is never acted on. Backlog in issues/ files: the label is ignored; those files
 #    arrive through reviewed commits.
-# 4. Allowed tools: the run may use any shell command, on a throwaway runner that holds only this repo's
-#    token. Narrow --allowedTools to your test and build commands if you prefer.
-# 5. The plugin is pinned to PLUGIN_REF (a release tag). Bump it deliberately to take a new version.
-# 6. A runner can't reach your servers or devices. Issues that must happen there need `runs-on: host` (or a
+# 5. Allowed tools: as shipped the run may use any shell command, on a throwaway runner that holds only
+#    this repo's token. To narrow it, replace "Bash" with rules for the commands `execute` and `review`
+#    need (git, gh, sb-backlog, sb-secret-scan, your tests and build); a command no rule matches fails its
+#    issue with a permission denial:
+#      --allowedTools "Bash(git:*)" "Bash(gh:*)" "Bash(sb-backlog:*)" "Bash(sb-secret-scan:*)" \
+#                     "Bash(python3 -m pytest:*)" "Read" "Write" "Edit" "Glob" "Grep" "Skill" "Agent" \
+#                     "TodoWrite"
+# 6. Versions are pinned: Claude Code to CLAUDE_CODE_VERSION, the plugin to PLUGIN_REF (a release tag, or a
+#    commit SHA so the code can't change under the same name). Bump them deliberately.
+# 7. A runner can't reach your servers or devices. Issues that must happen there need `runs-on: host` (or a
 #    `runs-on:host` label) so the run skips them; refine sets it. List repo checks that work offline in
 #    issues/.backlog.toml `checks` so the run can tell a green baseline from a red one.
 
@@ -59,7 +70,8 @@ jobs:
       LABEL: ${{ github.event.inputs.label || 'agent-ok' }}
       BUDGET: ${{ github.event.inputs.budget || '100' }}
       AREA: ${{ github.event.inputs.area }}
-      PLUGIN_REF: v0.5.0
+      CLAUDE_CODE_VERSION: "2.1.353"
+      PLUGIN_REF: v0.5.0          # a tag or a full commit SHA
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,23 +84,35 @@ jobs:
         with:
           node-version: "22"
       # Add your project's own setup here (dependencies, build) so its tests can run.
+      # Everything below writes outside the checkout ($RUNNER_TEMP, ~/.claude), so the run starts clean.
       - name: Install Claude Code and the Starting Block plugin
         run: |
-          npm install -g @anthropic-ai/claude-code
-          claude plugin marketplace add "AaronLWalker/starting-block#$PLUGIN_REF"
+          npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          git clone --quiet https://github.com/AaronLWalker/starting-block "$RUNNER_TEMP/starting-block"
+          git -C "$RUNNER_TEMP/starting-block" -c advice.detachedHead=false checkout --quiet "$PLUGIN_REF"
+          claude plugin marketplace add "$RUNNER_TEMP/starting-block"
           claude plugin install starting-block@starting-block
           git config user.name "backlog-run[bot]"
           git config user.email "backlog-run@users.noreply.github.com"
+      - name: Check the working tree is clean
+        run: |
+          # `run` needs a clean baseline; anything listed here was left by a setup step above or yours.
+          git status --porcelain
+          test -z "$(git status --porcelain)"
       - name: Work the backlog
+        shell: bash               # bash -eo pipefail: if claude itself fails, so does the job
         run: |
           claude -p "/starting-block:run --pr --max $MAX --label $LABEL${AREA:+ --area $AREA}" \
             --permission-mode acceptEdits \
             --allowedTools "Bash" "Read" "Write" "Edit" "Glob" "Grep" "Skill" "Agent" "TodoWrite" \
-            --max-budget-usd "$BUDGET" | tee run-report.md
-          cat run-report.md >> "$GITHUB_STEP_SUMMARY"
+            --max-budget-usd "$BUDGET" | tee "$RUNNER_TEMP/run-report.md"
+      - name: Publish the report
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/run-report.md" ]; then cat "$RUNNER_TEMP/run-report.md" >> "$GITHUB_STEP_SUMMARY"; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: backlog-run-report
-          path: run-report.md
+          path: ${{ runner.temp }}/run-report.md
           if-no-files-found: ignore
