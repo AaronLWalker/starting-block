@@ -60,4 +60,5 @@ line of the body rather than creating labels, unless the user wants them.
 - Committing straight to the default branch: put `Fixes #12` in the commit message. GitHub closes the
   issue when that commit is pushed. If you aren't pushing, leave the issue open and say it closes on push.
 - Already fixed, or a duplicate: comment with the evidence, then close it (`state_reason=completed` or
-  `not_planned`), but only when the user asked you to work or groom that issue.
+  `not_planned`), but only when the user asked you to work or groom that issue. Unattended, comment and
+  hold it instead (workflow.md, "Unattended: every write is reviewed, or only proposed").

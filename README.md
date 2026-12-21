@@ -118,6 +118,12 @@ The run stops after `--max N` issues attempted (default 5), when nothing ready i
 in a row, or at once if your checks are already failing or its own setup breaks (a denied tool, a refused
 push). It never does a person's steps, never pushes to your default branch, and never merges.
 
+**Nothing it writes skips review.** A fact for your `CLAUDE.md`/`AGENTS.md`, an update to a spec the issue
+links to, and a follow-up issue come back as proposals in its report (and PR body) for you to apply; an issue
+that looks already fixed is put on hold with the evidence, not closed; and without a subagent tool for
+independent review the run doesn't start. `scope-check` treats `.backlog.toml` and other issues' files as
+outside a fix's Scope unless it lists them.
+
 **It doesn't retry what it can't do.** When an issue needs a person, a decision, or a machine the run can't
 reach, `execute` records why on the issue and puts it on hold (`hold:` in the file, or an `on-hold` label);
 the next run skips it until someone clears the hold. Mark work that has to happen on a server or device

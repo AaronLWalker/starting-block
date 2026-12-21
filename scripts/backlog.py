@@ -984,7 +984,7 @@ def cmd_scope_check(args):
             text = Path(args.body).read_text(encoding="utf-8")
         except OSError as e:
             sys.exit("Can't read {}: {}".format(args.body, e))
-        name, lines, current = args.body, None, None
+        name, lines, current, own = args.body, None, None, None
         for line in text.replace("\r\n", "\n").splitlines():
             if line.startswith("## "):
                 current = line[3:].strip().lower().startswith("scope")
@@ -999,7 +999,7 @@ def cmd_scope_check(args):
         require_dir(d)
         issues, _ = load(d)
         issue = find_issue(d, issues, args.number)
-        name, patterns = "Issue " + issue.number, issue.scope
+        name, patterns, own = "Issue " + issue.number, issue.scope, issue.path.name
     if not patterns:
         print("{} has no `## Scope` with a `Paths:` line; nothing to check against.".format(name), file=sys.stderr)
         return 3
@@ -1011,14 +1011,20 @@ def cmd_scope_check(args):
     if paths is None:
         sys.exit("git couldn't list the changes{}.".format(" in " + args.range if args.range else ""))
     rel = (git(["rev-parse", "--show-prefix"], d) or "").strip("/") if d.is_dir() else ""
-    allowed = list(patterns) + ([rel + "/"] if rel else [])  # the backlog itself: closing, index
-    outside = [p for p in paths if not in_scope(p, allowed)]
+    # Closing or holding the issue writes only its own file and the index. Never the rest of the
+    # backlog: `.backlog.toml` holds the checks a change is verified with, and another issue's file
+    # holds its Scope and Allowed commands. Those are in scope only when the Scope lists them.
+    own_files = {rel + "/" + own, rel + "/README.md"} if rel and own else set()
+    outside = [p for p in paths if p not in own_files and not in_scope(p, patterns)]
     what = args.range or "uncommitted changes"
     if outside:
         print("{} file(s) in {} are outside the Scope of {} ({}):".format(
             len(outside), what, name, ", ".join(patterns)))
         for p in outside:
             print("  " + p)
+        if rel and any(p.startswith(rel + "/") for p in outside):
+            print("Only the issue's own file and the index are in scope without being listed; "
+                  "{0}/{1} and other issues' files must be named in the Scope.".format(rel, CONFIG_FILE))
         return 1
     print("In scope: {} file(s) in {} match {}.".format(len(paths), what, ", ".join(patterns)))
     return 0

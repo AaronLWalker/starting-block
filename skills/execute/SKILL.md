@@ -27,7 +27,11 @@ Stop (see "When you stop") without starting, if:
 - it's on `hold` (someone has to clear the reason first);
 - it's too big for one session, review included (suggest `refine` to split it).
 
-If the problem is already gone, close the issue with that evidence instead. If it has an `## Observe`
+Unattended without "review: by run" and without a subagent tool, nothing could review the change: stop as
+`failed` before starting (workflow.md, "Unattended: every write is reviewed, or only proposed").
+
+If the problem is already gone, close the issue with that evidence instead; unattended, hold it with that
+evidence (it's `stopped`) and leave closing to a person. If it has an `## Observe`
 section, the fix has shipped: when it's due, do the passive check (workflow.md, "Waiting and
 investigating") and close with what you saw, or report that it isn't due yet. Don't change code for it.
 
@@ -46,7 +50,8 @@ investigating") and close with what you saw, or report that it isn't due yet. Do
    stop: the issue needs refining.
 4. Make the **smallest change** that meets Done when, inside the issue's `## Scope` if it has one: only
    its paths, and nothing its `Not:` lines rule out. If the fix needs more than that, stop: the Scope goes
-   back to `refine`. Found something else? Open a new issue with the `backlog` skill and carry on.
+   back to `refine`. Found something else? Open a new issue with the `backlog` skill and carry on;
+   unattended, write it as a draft in your report instead and create nothing.
 5. Keep derived files in step: edit a generated file's source and rerun its generator; fix docs your
    change made untrue.
 
@@ -71,7 +76,7 @@ Skip this only if the user said to.
   with the issue, the range `<start>..<candidate>`, and one pass: `--pass requirements` or
   `--pass standards`. Give them nothing else of yours: your account of the change is a claim for them to check.
 - **Without one**: run the `review` skill yourself on that range, and say in your report that the review
-  wasn't independent.
+  wasn't independent. Unattended, you never get here: step 2 stopped as `failed`.
 
 Both passes `pass`: go on to close. `blocked`: fix the findings that are within the issue (a new commit,
 then verify again) and review again; style notes never block. Still blocked after the second review, or a
@@ -82,11 +87,14 @@ finding needs more than the issue allows: stop, with the findings as the reason.
 1. `sb-backlog close NNN --resolution "<what fixed it> (<hash>)"`; in a PR workflow, name the PR instead
    (workflow.md). In GitHub Issues, put `Fixes #N` in the commit or PR instead (github.md). Mention any
    follow-up issue, and keep the other records that track the issue in step (workflow.md, "Keep the records
-   in step"). Run `sb-backlog check`, then commit the issue file, the index and those records.
+   in step"). Run `sb-backlog check`, then commit the issue file, the index and those records. Unattended,
+   commit only the issue file and the index: follow-ups and records updates are proposals in the report
+   (and the PR body), not edits.
 2. In PR mode: push the branch and open the PR first (what changed, how it was verified, the review result,
    `Fixes #N`), then close the file-backlog issue citing the PR number, commit, and push again.
 3. If you learned something the next person will need (a gotcha, a verify command), add it to the repo's
-   instructions file: see `${CLAUDE_PLUGIN_ROOT}/skills/execute/references/recording-facts.md`.
+   instructions file: see `${CLAUDE_PLUGIN_ROOT}/skills/execute/references/recording-facts.md`. Unattended,
+   don't edit it: put the exact text and where it goes in the report (and the PR body) as a proposal.
 
 ## When you stop
 
@@ -112,7 +120,9 @@ Whenever you stop without finishing:
 ## Report
 
 The issue, files changed, the checks and their results, the review result, the commits or PR, and anything
-left. End with one line the `run` skill can read:
+left. Unattended, also the proposals and follow-up drafts (workflow.md, "Unattended: every write is
+reviewed, or only proposed"), so `run` can carry them to its report or the PR. End with one line the `run`
+skill can read:
 `RESULT: done|candidate|stopped|failed | <issue> | <commit hash or PR URL, or -> | <one-line reason>`
 
 `candidate` (only under `run`) means committed and verified, waiting for its review; put
