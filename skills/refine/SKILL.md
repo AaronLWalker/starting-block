@@ -1,6 +1,6 @@
 ---
 name: refine
-description: Make one backlog issue ready to work on. Checks its claims against the code, investigates the cause, writes a concrete fix, its Scope and an observable "Done when", sets priority, splits it into one-session slices if it's too big, and moves steps only a person can do into a Needs checklist. Use for "refine issue 14", "flesh out this issue", "is issue 3 still accurate?", or before executing an issue with no "Done when".
+description: Make one backlog issue ready to work on. Checks its claims against the code, investigates the cause read-only, writes a concrete fix, its Scope (the paths a fix may touch) and an observable "Done when", sets priority, splits it into one-session slices if it's too big, and moves steps only a person can do into a Needs checklist. Edits that issue and creates any split issues, uncommitted; changes no code. One issue at a time; to triage the whole backlog use plan. Use for "refine issue 14", "flesh out this issue", "is issue 3 still accurate?", or before executing an issue with no "Done when".
 argument-hint: "<issue number>"
 ---
 
@@ -53,7 +53,7 @@ money), don't run it: make it a `## Needs <who>` step, and leave the section in 
   command that changes a running system, list the exact commands under `## Allowed commands`; unattended
   runs run nothing else of that kind.
 - **Hold**: if the issue is on `hold` and you've fixed the reason (e.g. added the missing Done when), clear
-  it with `sb-backlog set N hold=`.
+  it (workflow.md, "Holds").
 - **Done when**: checks you can observe: a command and its expected output, a test, a page.
 - **Verify** and **Roll back**: when a step restarts, migrates, deletes or publishes anything.
 - **Size and split.** One issue is what one session can do with its review and verification. Split an issue

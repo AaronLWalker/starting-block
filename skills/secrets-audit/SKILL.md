@@ -1,6 +1,6 @@
 ---
 name: secrets-audit
-description: Find committed secrets (API keys, passwords, tokens, private keys, app configs that hold them) in a git repo's files and history, and fix them safely. Use for "scan this repo for secrets", "is this safe to make public?", "did I commit a key?", or before a repo's first push to a public remote.
+description: Find committed secrets (API keys, passwords, tokens, private keys, app configs that hold them) in a git repo's files and history, and fix them safely. Scanning is read-only; fixing edits and commits files, and a history rewrite (which changes every later commit hash) happens only after you agree. Use for "scan this repo for secrets", "is this safe to make public?", "did I commit a key?", or before a repo's first push to a public remote.
 argument-hint: "[path to repo]"
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: review
-description: Independently review a change against the backlog issue it's meant to fix, before the issue closes or the change merges. Two passes, requirements (does it meet every "Done when", and only that?) and standards (the repo's rules, the issue's Scope, secrets, weakened checks), each returning pass or blocked with evidence. Read-only. Use for "review this against issue 12", "check my last commit before I close it", "review PR #34 against its issue", and when execute or run hands over a candidate.
+description: Independently review a change against the backlog issue it's meant to fix, before the issue closes or the change merges. Two passes, requirements (does it meet every "Done when", and only that?) and standards (the repo's rules, the issue's Scope, secrets, weakened checks), each returning pass or blocked with evidence. Read-only (runs checks, changes nothing); without --pass it starts one subagent per pass. execute and run call it themselves; call it for a change made by hand or in a PR. Use for "review this against issue 12", "check my last commit before I close it", "review PR 34 against its issue", and when execute or run hands over a candidate.
 argument-hint: "<issue> [<commit | A..B | branch | PR>] [--pass requirements|standards]"
 ---
 
