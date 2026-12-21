@@ -39,7 +39,7 @@ lines.
 | **P2** | Worth doing: a visible defect or a clear improvement. |
 | **P3** | Tidy-up: cleanup, docs, small inconsistencies. |
 
-`issues/.backlog.toml` (optional; reading it needs Python 3.11 or later) tunes the backlog:
+`issues/.backlog.toml` (optional) tunes the backlog:
 
 ```toml
 priorities = ["P0", "P1", "P2"]   # highest first (default P1, P2, P3)
@@ -48,7 +48,9 @@ checks = ["python3 -m pytest -q", "python3 scripts/landing-page.py check --offli
 ```
 
 It also takes `statuses` (must include `"open"` and `"closed"`) and `done_sections` (heading prefixes that
-count as Done when). Keys it leaves out keep their defaults.
+count as Done when). Keys it leaves out keep their defaults. Keep it to `key = ["...", ...]` lists,
+`key = "..."` strings and `#` comments: on Python 3.9 and 3.10 the script reads only that, and says so for
+anything else.
 
 ## Body
 

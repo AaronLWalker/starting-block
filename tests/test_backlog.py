@@ -291,14 +291,78 @@ class BacklogTest(unittest.TestCase):
         run("--dir", str(self.dir), "index")
         self.assertEqual(self.check(), ([], []))
 
-    def test_config_needs_tomllib(self):
-        (self.dir / ".backlog.toml").write_text('priorities = ["high", "low"]\n')
+    def test_config_without_tomllib_reads_every_key(self):
+        (self.dir / ".backlog.toml").write_text(
+            "# vocabulary\n"
+            'statuses = ["open", "in-progress", "closed"]  # a comment\n'
+            "priorities = ['high', 'low']\n"
+            'done_sections = [\n    "Acceptance",  # trailing comma next\n    "Done when",\n]\n'
+            "reachable = []\n"
+            'checks = ["echo \\"a b\\"", "C:\\\\tools\\\\x.exe", "caf\\u00e9"]\n')
         with mock.patch.object(backlog, "tomllib", None):
-            self.assertIn("needs Python 3.11 or later", fails("--dir", str(self.dir), "check"))
-            (self.dir / ".backlog.toml").unlink()
+            config = backlog.load_config(self.dir)
             self.assertEqual(run("--dir", str(self.dir), "check")[0], 0)
+        self.assertEqual(config["statuses"], ("open", "in-progress", "closed"))
+        self.assertEqual(config["priorities"], ("high", "low"))
+        self.assertEqual(config["done_sections"], ("Acceptance", "Done when"))
+        self.assertEqual(config["reachable"], ())
+        self.assertEqual(config["checks"], ('echo "a b"', "C:\\tools\\x.exe", "caf\u00e9"))
+        (self.dir / ".backlog.toml").write_text('reachable = ["host"]\n')
+        with mock.patch.object(backlog, "tomllib", None):
+            self.assertEqual(backlog.load_config(self.dir)["reachable"], ("host",))
 
-    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
+    def test_config_without_tomllib_rejects_other_toml(self):
+        for text, message in [
+            ("[tool]\nchecks = []\n", "line 1: expected `key = ...`, found `[tool]`"),
+            ('checks = "make test"\n', "`checks` must be a list of non-empty strings"),
+            ("checks = true\n", "line 1: `checks` must be a quoted string or a list of them"),
+            ('checks = "a\n', "line 1: a string isn't closed on its line"),
+            ('close = "after-deploy" x\n', "line 1: expected the end of the line after `close`'s value"),
+            ("\nchecks = [1]\n", "line 2: `checks` must hold only quoted strings"),
+            ('checks = ["a" "b"]\n', "expected `,` or `]` in `checks`"),
+            ('checks = ["a\n', "line 1: a string isn't closed on its line"),
+            ('checks = [\n"a",\n', "line 3: `checks`'s list is never closed"),
+            ('checks = ["\\q"]\n', "unknown escape `\\q`"),
+            ('checks = ["\\uD800"]\n', "bad `\\u` escape"),
+            ('checks = ["\\U00110000"]\n', "bad `\\U` escape"),
+            ('checks = ["\\u12"]\n', "bad `\\u` escape"),
+            ('checks = ["""a"""]\n', "multi-line strings aren't supported"),
+            ('checks = [] x\n', "expected the end of the line"),
+            ('checks = []\nchecks = []\n', "line 2: `checks` is set twice"),
+            ("checks\n", "expected `=` after `checks`"),
+            ('priority = ["P1"]\n', "unknown key `priority`"),
+            ('priorities = []\n', "must be a non-empty list of strings"),
+        ]:
+            (self.dir / ".backlog.toml").write_text(text)
+            with mock.patch.object(backlog, "tomllib", None):
+                error = fails("--dir", str(self.dir), "check")
+            self.assertIn(message, error, text)
+            self.assertIn(".backlog.toml: ", error, text)
+        (self.dir / ".backlog.toml").write_text("[tool]\n")
+        with mock.patch.object(backlog, "tomllib", None):
+            self.assertIn("has no tomllib", fails("--dir", str(self.dir), "check"))
+
+    def test_simple_toml_reads_string_values(self):
+        text = 'close = "after-deploy"  # when to close\nreview_model = \'haiku\'\nchecks = ["a"]\n'
+        self.assertEqual(backlog.parse_simple_toml(text),
+                         {"close": "after-deploy", "review_model": "haiku", "checks": ["a"]})
+        with self.assertRaisesRegex(ValueError, "line 2: `close` is set twice"):
+            backlog.parse_simple_toml('close = "never"\nclose = ["never"]\n')
+
+    @unittest.skipIf(backlog.tomllib is None, "compares with tomllib (Python 3.11+)")
+    def test_config_reader_agrees_with_tomllib(self):
+        for text in [
+            "",
+            "# only a comment\n",
+            'checks = ["a", \'b c\', "\\t\\"\\\\", \'C:\\\\x\']\r\nreachable = []\r\n',
+            'priorities = [\n  "P1", # first\n  "P2"\n  ,\n]\n',
+            'statuses=["open","closed"]\ndone_sections = [ "Done" ]',
+            'checks = ["\\u00e9\\U0001F600"]\n',
+            'close = "after-deploy"  # a string\nreview_model = \'haiku\'\nchecks = []\n',
+            'delegate_model = "C:\\\\m\\u00e9"\r\n',
+        ]:
+            self.assertEqual(backlog.parse_simple_toml(text), backlog.tomllib.loads(text), text)
+
     def test_config_sets_statuses_priorities_and_done_sections(self):
         (self.dir / ".backlog.toml").write_text(
             'statuses = ["open", "in-progress", "closed"]\n'
@@ -324,7 +388,7 @@ class BacklogTest(unittest.TestCase):
         run("--dir", str(self.dir), "index")
         self.assertIn("004-c.md: priority `P1` isn't one of high, medium, low", "\n".join(self.check()[0]))
 
-    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
+    @unittest.skipIf(backlog.tomllib is None, "tomllib's own messages (Python 3.11+)")
     def test_config_errors(self):
         for text, message in [
             ('statuses = ["open", "done"]\n', '`statuses` must include "closed"'),
@@ -494,7 +558,6 @@ class BacklogTest(unittest.TestCase):
             self.assertEqual(run("--dir", str(self.dir), "run-checks")[0], 3)
         self.assertIn("No checks configured", err.getvalue())
 
-    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
     def test_config_reachable(self):
         self.write("001-a.md", extra="runs-on: host\n")
         self.write("002-b.md", extra="runs-on: gpu\n")
@@ -506,7 +569,7 @@ class BacklogTest(unittest.TestCase):
         (self.dir / ".backlog.toml").write_text("reachable = []\nchecks = []\n")
         self.assertFalse(self.listing()["001"]["ready"])
 
-    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
+    @unittest.skipIf(backlog.tomllib is None, "tomllib's own messages (Python 3.11+)")
     def test_config_reachable_and_checks_errors(self):
         for text, message in [
             ('reachable = "host"\n', "`reachable` must be a list of non-empty strings"),
@@ -520,7 +583,6 @@ class BacklogTest(unittest.TestCase):
             (self.dir / ".backlog.toml").write_text(text)
             self.assertIn(message, fails("--dir", str(self.dir), "check"), text)
 
-    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
     def test_run_checks(self):
         ok, ok2 = py("print(1)"), py("print(2)")
         bad = py("import sys; [print(chr(97 + i)) for i in range(25)]; sys.exit(2)")
@@ -540,7 +602,6 @@ class BacklogTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(run("--dir", str(self.dir), "run-checks")[0], 3)
 
-    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
     def test_run_checks_replaces_undecodable_output(self):
         bad = py("import sys; sys.stdout.buffer.write(bytes([255, 10])); sys.exit(1)")
         (self.dir / ".backlog.toml").write_text(toml_list("checks", [bad]))
@@ -781,7 +842,6 @@ class GitRepoTest(unittest.TestCase):
         with mock.patch.object(backlog, "__file__", str(scripts / "backlog.py")):
             self.assertEqual(self.warnings(), [])  # the repo's own copy is running
 
-    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
     def test_run_checks_runs_from_the_git_root(self):
         (self.root / "marker").write_text("x")
         (self.dir / ".backlog.toml").write_text(toml_list("checks", [
