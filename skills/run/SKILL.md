@@ -85,9 +85,14 @@ Work that must happen on a production host or a device can't be done by a run th
 shouldn't be done unattended by one that can. Mark such issues `runs-on: host` (refine does), and runs
 skip them.
 
-- **On a schedule in GitHub Actions**: copy `${CLAUDE_PLUGIN_ROOT}/skills/run/templates/backlog-run.yml` to
-  `.github/workflows/` and follow the comments at its top (an API key secret, a pinned plugin version, and
-  a label for trust).
+- **On a schedule in GitHub Actions**, when every issue can be worked on a hosted runner: copy
+  `${CLAUDE_PLUGIN_ROOT}/skills/run/templates/backlog-run.yml` to `.github/workflows/` and follow the
+  comments at its top (an API key secret, a pinned plugin version, and a label for trust).
+- **On a schedule on your own host** (Linux, systemd), when the issues need that host's services or data:
+  the files in `${CLAUDE_PLUGIN_ROOT}/skills/run/templates/local/` are a user service and timer that reset
+  a dedicated clone to a clean default branch before each firing, keep the report outside it, bound the
+  run with a timeout, and call your own success and failure commands. Follow the comments at the top of
+  `backlog-run.service`. It works `runs-on` issues only for places listed in `.backlog.toml` `reachable`.
 - **From a terminal or cron**, in a dedicated clone or worktree, not on a production host:
   `claude -p "/starting-block:run --max 3" --permission-mode acceptEdits --allowedTools Bash Read Write
   Edit Glob Grep Skill Agent`. Narrower Bash rules work too, but every command `execute` needs (tests,

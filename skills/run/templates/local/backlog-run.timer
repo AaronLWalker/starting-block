@@ -1,0 +1,18 @@
+# Fires backlog-run.service on a schedule. (Template from the Starting Block plugin's `run` skill. Setup:
+# see the comments in backlog-run.service.)
+#
+# Default: weekdays at 07:23 local time, up to 10 minutes later at random. Persistent=true makes up a
+# firing missed while the host was off, once, at the next boot. Change OnCalendar to suit; check it with
+#   systemd-analyze calendar "Mon..Fri 07:23"
+# and see the next firing with `systemctl --user list-timers backlog-run.timer`.
+
+[Unit]
+Description=Starting Block backlog run schedule
+
+[Timer]
+OnCalendar=Mon..Fri 07:23
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

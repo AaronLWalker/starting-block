@@ -3,6 +3,7 @@
 * text=auto
 bin/sb-* text eol=lf
 *.sh text eol=lf
+skills/run/templates/local/* text eol=lf
 *.py text eol=lf
 *.cmd text eol=crlf
 *.png binary
