@@ -224,6 +224,8 @@ class BacklogTest(unittest.TestCase):
             self.assertIn(n + ".md: `## Observe` has no valid `after YYYY-MM-DD`", text)
         self.assertIn("005-e.md: unknown key `prio` (did you mean `priority`?)", text)
         self.assertNotIn("x-team", text)
+        self.assertEqual(run("--dir", str(self.dir), "set", "5", "prio=")[0], 0)  # a typo can be removed
+        self.assertNotIn("prio", "\n".join(self.check()[1]))
 
     def test_check_exit_codes(self):
         self.assertEqual(run("--dir", str(self.dir), "check")[0], 0)

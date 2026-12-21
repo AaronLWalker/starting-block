@@ -767,7 +767,7 @@ def set_error(issue, key, value, config, by_number):
     n = issue.number
     if key == "title":
         return "the title is the `# ` line under the frontmatter; edit it there"
-    if value and unknown_key_error(key):
+    if value and unknown_key_error(key):  # removing one (`prio=`) is how a typo gets cleaned up
         return unknown_key_error(key)
     if key in REQUIRED and not value:
         return "`{}:` is required, so it can't be removed".format(key)
@@ -893,9 +893,7 @@ def check(directory, config=None):
             if i.observe == "":
                 warnings.append("{}: `## Observe` has no valid `after YYYY-MM-DD`, so it counts as due now".format(
                     where))
-        for key in i.meta:
-            if unknown_key_error(key):
-                warnings.append("{}: {}".format(where, unknown_key_error(key)))
+        warnings += ["{}: {}".format(where, e) for e in map(unknown_key_error, i.meta) if e]
         for dep in i.depends:
             if dep not in by_number:
                 errors.append("{}: depends on {}, which doesn't exist".format(where, dep))
