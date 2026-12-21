@@ -20,6 +20,11 @@ jobs:
         exclude:
           - os: macos-latest   # arm64 runners; 3.9 builds aren't reliably available
             python: "3.9"
+          - os: ubuntu-latest  # setup-python has no 3.9 build for the current Ubuntu image
+            python: "3.9"
+        include:
+          - os: ubuntu-22.04   # the newest Ubuntu image with a 3.9 build; revisit when it is retired
+            python: "3.9"
     steps:
       - uses: actions/checkout@v4
         with:
