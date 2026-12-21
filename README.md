@@ -121,7 +121,9 @@ push). It never does a person's steps, never pushes to your default branch, and 
 **It doesn't retry what it can't do.** When an issue needs a person, a decision, or a machine the run can't
 reach, `execute` records why on the issue and puts it on hold (`hold:` in the file, or an `on-hold` label);
 the next run skips it until someone clears the hold. Mark work that has to happen on a server or device
-with `runs-on: host` and runs skip it from the start.
+with `runs-on: host` and runs skip it from the start. Running that work is a decision a person makes on the
+host itself: there, `BACKLOG_REACHABLE=host` (or `reachable = ["host"]` in the untracked
+`issues/.backlog.local.toml`) lets a run pick it up. Never commit it: CI runners would pick it up too.
 
 **Tell it how to check the repo** in `issues/.backlog.toml`, so it can tell a green tree from a red one:
 `checks = ["npm test", "npm run lint"]`. Unattended, it runs no command that changes a running system

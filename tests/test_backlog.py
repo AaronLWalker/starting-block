@@ -71,6 +71,11 @@ def fails(*argv):
 
 class BacklogTest(unittest.TestCase):
     def setUp(self):
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for name in ("CI", "BACKLOG_REACHABLE"):  # reachability depends on both
+            os.environ.pop(name, None)
         self.tmp = tempfile.mkdtemp()
         self.dir = Path(self.tmp) / "issues"
         run("--dir", str(self.dir), "init")
@@ -366,6 +371,96 @@ class BacklogTest(unittest.TestCase):
         _, out = run("--dir", str(self.dir), "list", "--reachable", "host")
         self.assertNotIn("runs on host", out)
         self.assertIn("[runs on gpu]", out)
+
+    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
+    def test_committed_reachable_is_deprecated_and_ignored_on_ci(self):
+        self.write("001-a.md", extra="runs-on: host\n")
+        run("--dir", str(self.dir), "index")
+        (self.dir / ".backlog.toml").write_text('reachable = ["host"]\n')
+        errors, warnings = self.check()
+        self.assertEqual(errors, [])
+        self.assertIn("sets `reachable` (host), which holds on every clone, CI runners included", warnings[0])
+        self.assertIn(".backlog.local.toml", warnings[0])
+        self.assertTrue(self.listing()["001"]["ready"])  # still honoured on a person's machine, for now
+        os.environ["CI"] = "true"
+        errors, _ = self.check()
+        self.assertIn("ignored here ($CI is set)", errors[0])
+        self.assertEqual(run("--dir", str(self.dir), "check")[0], 1)
+        self.assertEqual((self.listing()["001"]["unreachable"], self.listing()["001"]["ready"]), (["host"], False))
+        os.environ["BACKLOG_REACHABLE"] = "host"  # a person on the host says so for this machine
+        self.assertTrue(self.listing()["001"]["ready"])
+
+    def test_reachable_from_the_environment(self):
+        self.write("001-a.md", extra="runs-on: host\n")
+        self.write("002-b.md", extra="runs-on: gpu\n")
+        run("--dir", str(self.dir), "index")
+        os.environ["CI"] = "true"
+        self.assertFalse(self.listing()["001"]["ready"])
+        os.environ["BACKLOG_REACHABLE"] = "host, gpu"
+        data = self.listing()
+        self.assertEqual((data["001"]["ready"], data["002"]["ready"]), (True, True))
+        self.assertEqual(self.check(), ([], []))
+        os.environ["BACKLOG_REACHABLE"] = "all"
+        self.assertIn("must be one word", fails("--dir", str(self.dir), "list"))
+
+    @unittest.skipIf(backlog.tomllib is None, "the config file needs tomllib (Python 3.11+)")
+    def test_reachable_from_the_local_file(self):
+        self.write("001-a.md", extra="runs-on: host\n")
+        self.write("002-b.md", extra="runs-on: gpu\n")
+        run("--dir", str(self.dir), "index")
+        (self.dir / ".backlog.local.toml").write_text('reachable = ["host"]\n')
+        os.environ["CI"] = "true"
+        data = self.listing()
+        self.assertEqual((data["001"]["ready"], data["002"]["ready"]), (True, False))
+        self.assertEqual(self.check(), ([], []))
+        for text, message in [
+            ('checks = ["x"]\n', "unknown key `checks` (it takes only `reachable`"),
+            ('reachable = "host"\n', "`reachable` must be a list of strings"),
+            ('reachable = ["a host"]\n', "must be one word"),
+            ("reachable = [\n", ".backlog.local.toml: "),
+        ]:
+            (self.dir / ".backlog.local.toml").write_text(text)
+            self.assertIn(message, fails("--dir", str(self.dir), "list"), text)
+
+    def test_local_file_without_tomllib(self):
+        self.write("001-a.md", extra="runs-on: host\n")
+        self.write("002-b.md", extra="runs-on: gpu\n")
+        run("--dir", str(self.dir), "index")
+        local = self.dir / ".backlog.local.toml"
+        with mock.patch.object(backlog, "tomllib", None):  # Python 3.9 and 3.10
+            for text, ready in [
+                ('# this machine\nreachable = ["host"]  # the lab box\n', (True, False)),
+                ("\ufeffreachable = [\n  'host',\n  \"gpu\",\n]\r\n", (True, True)),
+                ("reachable = []\n", (False, False)),
+                ("# nothing yet\n", (False, False)),
+            ]:
+                local.write_text(text, encoding="utf-8")
+                data = self.listing()
+                self.assertEqual((data["001"]["ready"], data["002"]["ready"]), ready, text)
+            for text, message in [
+                ('reachable = ["host"]\nchecks = []\n', 'read only as `reachable = ["name", ...]`'),
+                ('reachable = "host"\n', "read only as"),
+                ('[local]\nreachable = ["host"]\n', "read only as"),
+                ('reachable = ["a host"]\n', "`a host` must be one word"),
+            ]:
+                local.write_text(text)
+                self.assertIn(message, fails("--dir", str(self.dir), "list"), text)
+            self.assertIn(".backlog.local.toml: ", fails("--dir", str(self.dir), "list"))
+            local.unlink()
+            os.environ["BACKLOG_REACHABLE"] = "gpu,all"
+            self.assertIn("$BACKLOG_REACHABLE: `all` must be one word", fails("--dir", str(self.dir), "list"))
+
+    def test_init_gitignores_the_local_file(self):
+        ignore = self.dir / ".gitignore"
+        self.assertIn("/.backlog.local.toml\n", ignore.read_text())
+        ignore.write_text("*.tmp")
+        _, out = run("--dir", str(self.dir), "init")
+        self.assertIn("Ignored .backlog.local.toml", out)
+        self.assertTrue(ignore.read_text().startswith("*.tmp\n# this machine"))
+        before = ignore.read_text()
+        _, out = run("--dir", str(self.dir), "init")
+        self.assertNotIn("Ignored", out)
+        self.assertEqual(ignore.read_text(), before)
 
     def test_hold_sets_flags_and_clears(self):
         self.write("001-a.md")
@@ -750,6 +845,16 @@ class GitRepoTest(unittest.TestCase):
 
     def test_no_githooks_dir_no_warning(self):
         self.assertEqual(self.warnings(), [])
+
+    def test_local_file_is_ignored_and_warned_about_once_committed(self):
+        (self.dir / ".backlog.local.toml").write_text("reachable = []\n")
+        out = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=self.root,
+                             capture_output=True, text=True).stdout
+        self.assertNotIn(".backlog.local.toml", out)
+        self.assertIn("issues/.gitignore", out)
+        self.assertEqual(self.warnings(), [])
+        self.git("add", "-f", "issues/.backlog.local.toml")
+        self.assertIn(".backlog.local.toml is committed", self.warnings()[0])
 
     def test_hooks_not_enabled(self):
         (self.root / ".githooks").mkdir()

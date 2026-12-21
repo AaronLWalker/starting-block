@@ -44,8 +44,9 @@ says when it's due); `## Investigate` means the cause is still unknown, so the w
 
 An issue is ready (`list --json`) when it's open, has a Done when, no open depends, no
 unticked Needs, no hold, no Observe or Investigate section, and every runs-on place is reachable:
-"repo", the config's `reachable`, or a `list --reachable NAME` (for a session running somewhere
-else, e.g. the host).
+"repo", or a place this machine can work in. That's per machine, a person's call on that machine:
+$BACKLOG_REACHABLE (comma-separated), `reachable` in an untracked `.backlog.local.toml` next to
+`.backlog.toml` (`init` gitignores it), or `list --reachable NAME` for one call.
 
 An optional `.backlog.toml` in the backlog directory changes the vocabulary
 (read with tomllib, so it needs Python 3.11+):
@@ -53,7 +54,8 @@ An optional `.backlog.toml` in the backlog directory changes the vocabulary
   statuses = ["open", "in-progress", "closed"]   # must include "open" and "closed"
   priorities = ["P0", "P1", "P2", "P3"]          # highest first
   done_sections = ["Done when", "Acceptance"]    # heading prefixes that count as Done when
-  reachable = ["host"]                           # runs-on places this checkout can work in (default [])
+  reachable = ["host"]                           # deprecated: committed, so it holds on every clone; put
+                                                 # it in .backlog.local.toml instead (ignored when $CI is set)
   checks = ["python3 -m unittest"]               # shell commands for run-checks, run from the git root
 
 `check` also warns when the repo has .githooks/ but this clone doesn't use it (unless $CI is set),
@@ -85,6 +87,7 @@ STATUSES = ("open", "closed")
 PRIORITIES = ("P1", "P2", "P3")
 DONE_SECTIONS = ("Done when", "Close when", "Acceptance")
 CONFIG_FILE = ".backlog.toml"
+LOCAL_CONFIG_FILE = ".backlog.local.toml"  # this machine only: untracked, so never on CI or other clones
 REQUIRED = ("status", "priority", "opened")
 FILE_RE = re.compile(r"^(\d{3,})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -387,7 +390,62 @@ def load_config(directory):
             sys.exit("{}: `statuses` must include {}".format(
                 path, " and ".join('"{}"'.format(s) for s in missing)))
     config["done_re"] = done_re(config["done_sections"])
+    config["local_reachable"] = local_reachable(directory)
     return config
+
+
+def in_ci():
+    return bool(os.environ.get("CI"))
+
+
+QUOTED_NAME = r"""(?:"[^"\\\n]*"|'[^'\n]*')"""  # a TOML string with no escapes (a place name has none)
+LOCAL_REACHABLE_RE = re.compile(  # `reachable = [...]` and nothing else, comments already removed
+    r"\A\s*reachable\s*=\s*\[\s*((?:{0}\s*,\s*)*(?:{0}\s*)?)\]\s*\Z".format(QUOTED_NAME))
+
+
+def read_local_file(path):
+    """The `reachable` list of `.backlog.local.toml`. It holds nothing else, so without tomllib (Python 3.9,
+    3.10) its one shape is read directly: `reachable = ["name", ...]` with `#` comments, on one or more lines."""
+    if tomllib is not None:
+        try:
+            with open(str(path), "rb") as f:
+                data = tomllib.load(f)
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+            sys.exit("{}: {}".format(path, e))
+        for key in data:
+            if key != "reachable":
+                sys.exit("{}: unknown key `{}` (it takes only `reachable`; the rest goes in {})".format(
+                    path, key, CONFIG_FILE))
+        value = data.get("reachable", [])
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            sys.exit("{}: `reachable` must be a list of strings".format(path))
+        return value
+    try:
+        text = path.read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError as e:
+        sys.exit("{}: {}".format(path, e))
+    text = "\n".join(re.sub(r"#.*", "", line) for line in text.splitlines())  # a place name can't hold `#`
+    if not text.strip():
+        return []
+    m = LOCAL_REACHABLE_RE.match(text)
+    if not m:
+        sys.exit("{}: without tomllib (Python {}.{}) this file is read only as `reachable = [\"name\", ...]`; "
+                 "fix it, or set $BACKLOG_REACHABLE instead".format(path, *sys.version_info[:2]))
+    return [name[1:-1] for name in re.findall(QUOTED_NAME, m.group(1))]
+
+
+def local_reachable(directory):
+    """The places this machine can work in: `reachable` from the untracked `.backlog.local.toml`, then
+    $BACKLOG_REACHABLE (comma-separated)."""
+    path = Path(directory) / LOCAL_CONFIG_FILE
+    sources = [(path, [v.strip() for v in read_local_file(path)] if path.is_file() else []),
+               ("$BACKLOG_REACHABLE", split_list(os.environ.get("BACKLOG_REACHABLE", "")))]
+    for source, places in sources:
+        bad = [v for v in places if not WORD_RE.match(v) or v == "all"]
+        if bad:
+            sys.exit("{}: `{}` must be one word (letters, digits, `-`, `_`, `.`) other than `all`".format(
+                source, bad[0]))
+    return tuple(v for _, places in sources for v in places)
 
 
 def write_file(path, text):
@@ -594,12 +652,19 @@ def cmd_init(args):
     else:
         write_file(readme, template)
         print("Created {}".format(readme))
+    ignore = d / ".gitignore"
+    current = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
+    if LOCAL_CONFIG_FILE not in [l.strip().lstrip("/") for l in current.splitlines()]:
+        write_file(ignore, current + ("\n" if current and not current.endswith("\n") else "")
+                   + "# this machine's settings (sb-backlog): never committed\n/{}\n".format(LOCAL_CONFIG_FILE))
+        print("Ignored {} in {}".format(LOCAL_CONFIG_FILE, ignore))
     return 0
 
 
 def reachable_places(config, extra):
-    """Where this call can work: "repo", the config's `reachable`, and each --reachable (comma lists too)."""
-    places = ["repo"] + list(config["reachable"])
+    """Where this call can work: "repo", this machine's places (.backlog.local.toml, $BACKLOG_REACHABLE),
+    the committed config's deprecated `reachable` unless $CI is set, and each --reachable (comma lists too)."""
+    places = ["repo"] + list(config.get("local_reachable", ())) + ([] if in_ci() else list(config["reachable"]))
     for value in extra or []:
         places += split_list(value)
     return places
@@ -818,6 +883,13 @@ def check(directory, config=None):
     config = config or load_config(directory)
     statuses, prios = config["statuses"], config["priorities"]
     errors, warnings = [], []
+    if config["reachable"]:
+        message = ("{} sets `reachable` ({}), which holds on every clone{}; a place is reachable only where a "
+                   "person on that machine says so: move it to {} (untracked) or $BACKLOG_REACHABLE").format(
+                       CONFIG_FILE, ", ".join(config["reachable"]),
+                       ", CI included, so it's ignored here ($CI is set)" if in_ci() else ", CI runners included",
+                       LOCAL_CONFIG_FILE)
+        (errors if in_ci() else warnings).append(message)
     issues, stray = load(directory, config)
     for name in stray:
         errors.append("{}: filename should be NNN-lowercase-slug.md".format(name))
@@ -905,10 +977,14 @@ def repo_warnings(directory):
         return []
     root = Path(top)
     warnings = []
-    if (root / ".githooks").is_dir() and not os.environ.get("CI"):
+    if (root / ".githooks").is_dir() and not in_ci():
         hooks_path = git(["config", "--get", "core.hooksPath"], root)
         if not hooks_path or not hooks_path_is_ours(hooks_path, root):
             warnings.append("hooks in .githooks/ aren't enabled in this clone: git config core.hooksPath .githooks")
+    local = Path(directory) / LOCAL_CONFIG_FILE
+    if local.is_file() and git(["ls-files", "--error-unmatch", local.name], directory) is not None:
+        warnings.append("{} is committed, so its `reachable` holds on every clone: git rm --cached {}".format(
+            LOCAL_CONFIG_FILE, local))
     here = Path(__file__).resolve()
     if same_file(here, root / "scripts" / "backlog.py"):
         return warnings  # this is the repo's copy running (e.g. from the pre-commit hook)
@@ -1161,8 +1237,8 @@ def main(argv=None):
     p.add_argument("--priority")
     p.add_argument("--area")
     p.add_argument("--reachable", action="append", metavar="NAME",
-                   help="a runs-on place this call can work in, besides repo and .backlog.toml's `reachable` "
-                        "(repeatable, or comma-separated)")
+                   help="a runs-on place this call can work in, besides repo, $BACKLOG_REACHABLE and "
+                        ".backlog.local.toml's `reachable` (repeatable, or comma-separated)")
     p.add_argument("--json", action="store_true")
 
     sub.add_parser("next", help="print the next free number")
