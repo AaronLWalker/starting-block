@@ -127,6 +127,21 @@ with `runs-on: host` and runs skip it from the start.
 `checks = ["npm test", "npm run lint"]`. Unattended, it runs no command that changes a running system
 (`docker`, `systemctl`, `sudo`, deploys) unless the issue lists it under `## Allowed commands`.
 
+**Choose the subagents' model** in the same file, if you need to. Each issue can mean up to six subagent
+sessions (an execute, two reviews, and once more if review blocks), and they run on your session's model
+unless you say otherwise:
+
+```toml
+delegate_model = "<model>"   # subagents that execute an issue (execute under run)
+review_model = "<model>"     # subagents that review a change (default: delegate_model)
+```
+
+Use a name your agent's subagent tool takes: in Claude Code that's an alias, `sonnet`, `opus` or `haiku`
+(a full model ID isn't accepted, and the skills stop rather than fall back to another model). `execute`,
+`review` and `run` pass these on every subagent they start, and each subagent names the model it ran on in
+its `RESULT:`/`REVIEW:` line; if one ran on another model, its result isn't used. Leave both out to keep
+the default: subagents inherit your session's model.
+
 - **Local:** commits each issue on the current branch. From a terminal or cron, in a dedicated clone (not on
   a production host): `claude -p "/starting-block:run --max 3" --permission-mode acceptEdits --allowedTools Bash Read Write Edit Glob Grep Skill Agent`.
   (Narrower Bash rules must cover your checks, `git` and `sb-backlog`, or issues fail on a permission denial.)

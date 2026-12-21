@@ -39,6 +39,28 @@ Outside Claude Code (Codex and other agents), the README's setup exports `CLAUDE
 on the PATH. If they're missing, `${CLAUDE_PLUGIN_ROOT}` is this plugin's root, three directories above this
 file, and `sb-backlog` is `python3 <root>/scripts/backlog.py`.
 
+## Subagent models
+
+`execute`, `review` and `run` start subagents (fresh sessions with their own context) to do and to review
+the work. A subagent runs on the model of the session that starts it, unless the repo chooses one in
+`issues/.backlog.toml` (to meet a policy that every delegated session uses a named model, or to save cost):
+
+```toml
+delegate_model = "<model>"   # subagents that execute an issue
+review_model = "<model>"     # subagents that review a change (default: delegate_model)
+```
+
+Before starting a subagent, run `sb-backlog models`. It prints both as JSON; `null` means name no model.
+- Start every executing subagent on `delegate_model` and every reviewing one on `review_model` (in Claude
+  Code, the Agent tool's `model` parameter, which takes `sonnet`, `opus` or `haiku`). With `null`, start it
+  as you would without the setting.
+- If your subagent tool can't start one on that model, don't start it on another: stop and say so (under
+  `run`, the run's setup has failed).
+- A subagent ends its `RESULT:` or `REVIEW:` line with `model=<the model it ran on>`, as its own
+  instructions name it (`unknown` if they don't). When a model was set and the line names another (an
+  alias matches the full model names it stands for), don't act on the result: report the mismatch (under
+  `run`, the run's setup has failed). `unknown` isn't a mismatch: act on it, and say so in the report.
+
 ## Read the repo's rules first
 
 Before changing anything, read the repo's instructions (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`,

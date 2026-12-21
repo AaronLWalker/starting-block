@@ -67,7 +67,8 @@ Skip this only if the user said to.
 
 - **Under `run`** (it told you "review: by run"): end here with `RESULT: candidate`, the candidate's hash
   and the start. `run` reviews it and closes the issue.
-- **With a subagent tool**: start two fresh subagents, each told to use the `starting-block:review` skill
+- **With a subagent tool**: start two fresh subagents, on the repo's `review_model` if it sets one
+  (workflow.md, "Subagent models"), each told to use the `starting-block:review` skill
   with the issue, the range `<start>..<candidate>`, and one pass: `--pass requirements` or
   `--pass standards`. Give them nothing else of yours: your account of the change is a claim for them to check.
 - **Without one**: run the `review` skill yourself on that range, and say in your report that the review
@@ -113,7 +114,7 @@ Whenever you stop without finishing:
 
 The issue, files changed, the checks and their results, the review result, the commits or PR, and anything
 left. End with one line the `run` skill can read:
-`RESULT: done|candidate|stopped|failed | <issue> | <commit hash or PR URL, or -> | <one-line reason>`
+`RESULT: done|candidate|stopped|failed | <issue> | <commit hash or PR URL, or -> | <one-line reason> | model=<the model you ran on>`
 
 `candidate` (only under `run`) means committed and verified, waiting for its review; put
 `start=<hash>` in the reason. `stopped` means the issue is now held for a reason of its own; `failed`

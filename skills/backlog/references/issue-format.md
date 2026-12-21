@@ -45,10 +45,13 @@ lines.
 priorities = ["P0", "P1", "P2"]   # highest first (default P1, P2, P3)
 reachable = ["host"]               # places this repo's sessions can reach (default: only the repo)
 checks = ["python3 -m pytest -q", "python3 scripts/landing-page.py check --offline"]  # sb-backlog run-checks
+delegate_model = "<model>"         # model for subagents that execute an issue (default: inherit)
+review_model = "<model>"           # model for subagents that review a change (default: delegate_model)
 ```
 
 It also takes `statuses` (must include `"open"` and `"closed"`) and `done_sections` (heading prefixes that
-count as Done when). Keys it leaves out keep their defaults.
+count as Done when). Keys it leaves out keep their defaults. `sb-backlog models` prints the two models
+(`null`: the subagent inherits its parent's); workflow.md, "Subagent models", says how the skills use them.
 
 ## Body
 

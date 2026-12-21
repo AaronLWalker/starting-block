@@ -25,7 +25,8 @@ Running the repo's checks and the issue's Done when commands is allowed: they're
 ## 2. Two passes
 
 Each pass runs in its own fresh context so neither is swayed by the other: with `--pass`, run only that one
-(that's how `execute` and `run` call you). Without `--pass`, start a subagent for each, giving it the issue,
+(that's how `execute` and `run` call you). Without `--pass`, start a subagent for each (on the repo's
+`review_model` if it sets one: workflow.md, "Subagent models"), giving it the issue,
 the base and candidate, the protected list and its pass, and nothing else; without a subagent tool, run them
 one after the other yourself and say so.
 
@@ -55,5 +56,5 @@ Style preferences and ideas go under **Notes**: they never block and never add t
 failing check blocks whatever the passes conclude: agreement between reviewers is not the gate.
 
 Report the findings per pass, then end with one line `execute` and `run` can read:
-`REVIEW: pass|blocked | <issue> | <candidate hash> | <requirements, standards or both> | <one-line reason>`
+`REVIEW: pass|blocked | <issue> | <candidate hash> | <requirements, standards or both> | <one-line reason> | model=<the model you ran on>`
 With both passes, it's `pass` only if both pass.
